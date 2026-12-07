@@ -12,34 +12,105 @@
  * Bump VERSION when the shell list changes; `activate` drops every older cache.
  */
 
-const VERSION = 'aguila-panel-v5';
+const VERSION = 'aguila-panel-v6';
+
+/*
+ * Everything the delivery app is made of, kept from the first time the phone
+ * opens it — not one file at a time as each is used. That app is opened once
+ * at the kitchen, with Wi-Fi, and the next time is on a farm road: whatever
+ * was not kept by then is a screen that does not open. The list is checked
+ * against the app's own imports by tests/unit/sw.test.mjs, so a new file
+ * cannot be left out of it by forgetting.
+ */
+const ENTREGAS = [
+  './js/data/delivery.js',
+  './js/data/farms.js',
+  './js/data/movements.js',
+  './js/data/packing.js',
+  './js/data/roads.js',
+  './js/entregas/actions.js',
+  './js/entregas/frame.js',
+  './js/entregas/gps.js',
+  './js/entregas/local.js',
+  './js/entregas/main.js',
+  './js/entregas/session.js',
+  './js/entregas/share.js',
+  './js/entregas/state.js',
+  './js/entregas/sync.js',
+  './js/entregas/views/activate.js',
+  './js/entregas/views/build.js',
+  './js/entregas/views/capture.js',
+  './js/entregas/views/deliver.js',
+  './js/entregas/views/home.js',
+  './js/entregas/views/menu.js',
+  './js/entregas/views/pin.js',
+  './js/entregas/views/places.js',
+  './js/entregas/views/plan.js',
+  './js/firebase.js',
+  './js/lib/billing.js',
+  './js/lib/board.js',
+  './js/lib/dates.js',
+  './js/lib/diet.js',
+  './js/lib/dom.js',
+  './js/lib/format.js',
+  './js/lib/i18n-en.js',
+  './js/lib/i18n.js',
+  './js/lib/icons.js',
+  './js/lib/model.js',
+  './js/lib/movements.js',
+  './js/lib/packing.js',
+  './js/lib/pin.js',
+  './js/lib/pricing.js',
+  './js/lib/route.js',
+  './js/ui/kit.js',
+  './js/ui/lang.js',
+  './js/ui/overlay.js',
+  './js/ui/route-plan.js',
+  './js/ui/sortable.js',
+  './js/version.js',
+  'https://www.gstatic.com/firebasejs/12.17.1/firebase-app.js',
+  'https://www.gstatic.com/firebasejs/12.17.1/firebase-auth.js',
+  'https://www.gstatic.com/firebasejs/12.17.1/firebase-firestore.js',
+];
+
 const SHELL = [
   './',
   './index.html',
   './empaque.html',
+  './entregas.html',
   './manifest.webmanifest',
   './empaque.webmanifest',
+  './entregas.webmanifest',
   './css/tokens.css',
   './css/base.css',
   './css/components.css',
   './css/screens.css',
   './css/pos.css',
   './css/print.css',
+  './css/entregas.css',
   './assets/icon.svg',
   './assets/icon-180.png',
   './assets/empaque.svg',
   './assets/empaque-180.png',
+  './assets/entregas.svg',
+  './assets/entregas-180.png',
   './js/app.js',
+  ...ENTREGAS,
 ];
 
 /**
  * Which document answers a navigation nothing else could.
  *
- * There are two entry points and they are not interchangeable: falling back to
- * the panel would drop a kitchen computer, offline, into the manager's app
- * with a rail full of screens it is not supposed to have.
+ * There are three entry points and they are not interchangeable: falling back
+ * to the panel would drop a kitchen computer, offline, into the manager's app
+ * with a rail full of screens it is not supposed to have — and a delivery
+ * phone, on a farm road with no signal, onto a sign-in page for an app its
+ * account cannot open.
  */
-const shellFor = (pathname) => (pathname.includes('empaque') ? './empaque.html' : './index.html');
+const shellFor = (pathname) => {
+  if (pathname.includes('entregas')) return './entregas.html';
+  return pathname.includes('empaque') ? './empaque.html' : './index.html';
+};
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

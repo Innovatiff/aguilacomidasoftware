@@ -18,6 +18,7 @@ import {
 } from '@firebase/rules-unit-testing';
 import {
   doc, getDoc, setDoc, updateDoc, deleteDoc, collection, collectionGroup, query, where, getDocs,
+  deleteField,
 } from 'firebase/firestore';
 
 const results = [];
@@ -349,6 +350,236 @@ await check('the kitchen sets which farms go in which libreta',
   setDoc(doc(admin, 'config/packing'), { lines: [{ id: 'l1', name: 'Libreta 1', farmIds: ['fA'] }] }), true);
 await check('a worker cannot rearrange the libretas',
   setDoc(doc(rafa, 'config/packing'), { lines: [] }), false);
+
+/* --- Entregas ------------------------------------------------------------------ */
+
+console.log('\n--- Entregas: a delivery phone --------------------------------------');
+
+const PHONE = 'entregas.k7m2x9qd@aguilacocina.app';
+const OTHER_PHONE = 'entregas.zzzz9999@aguilacocina.app';
+const CODE = 'a'.repeat(64);          // what a PIN is scrambled into
+
+await env.withSecurityRulesDisabled(async (ctx) => {
+  const db = ctx.firestore();
+  await setDoc(doc(db, `deliveryAccounts/${PHONE}`), { email: PHONE, label: 'Teléfono de Juan' });
+  await setDoc(doc(db, `deliveryAccounts/${OTHER_PHONE}`), { email: OTHER_PHONE, label: 'Otro' });
+  await setDoc(doc(db, `couriers/${CODE}`), { packerId: 'p1', name: 'Juan', lineId: 'l1', canRoute: false });
+  await setDoc(doc(db, 'packers/p1'), { name: 'Juan', pin: '4821', active: true });
+  await setDoc(doc(db, 'config/packing'), { lines: [{ id: 'l1', name: 'Libreta 1', placeIds: ['fA:loc_a'] }] });
+  await setDoc(doc(db, 'routes/l1'), { lineId: 'l1', order: ['fA:loc_a'] });
+  await setDoc(doc(db, 'routeRuns/run1'), { lineId: 'l1', day: '2026-12-08', points: [] });
+  await setDoc(doc(db, 'deliveryDays/2026-12-08_l1'), {
+    date: '2026-12-08', lineId: 'l1', load: { 'fA:loc_a': { people: 2, plates: 4, bags: 1 } },
+  });
+  await setDoc(doc(db, 'packRuns/2026-12-08_l1'), { date: '2026-12-08', lineId: 'l1' });
+  await setDoc(doc(db, 'scheduled/s1'), { day: '2026-12-09', status: 'pending' });
+  await setDoc(doc(db, 'movements/mv1'), { kind: 'plan', text: 'x' });
+  // A farm as the kitchen keeps it, for the phone to add to.
+  await setDoc(doc(db, 'farms/fD'), {
+    name: 'Del Camino', status: 'active', phone: '519 555 0100', deliveryDays: [1, 2, 3, 4, 5],
+    locations: [{ id: 'loc_d1', name: 'Casa 1' }],
+  });
+  await setDoc(doc(db, 'farms/fE'), { name: 'Sin Casas', status: 'active', locations: [] });
+});
+
+const phone = as('phone-uid', PHONE);
+const POINT = { lat: 42.05, lng: -82.6, acc: 6, at: 1, by: 'Juan' };
+
+// What it is for.
+await check('a phone looks itself up on the delivery list', getDoc(doc(phone, `deliveryAccounts/${PHONE}`)), true);
+await check('a phone lists the farms', getDocs(collection(phone, 'farms')), true);
+await check('a phone reads one farm', getDoc(doc(phone, 'farms/fA')), true);
+await check('a phone reads which locations each libreta has', getDoc(doc(phone, 'config/packing')), true);
+await check('a phone finds a courier by the scramble of their PIN', getDoc(doc(phone, `couriers/${CODE}`)), true);
+await check('a phone reads its route', getDoc(doc(phone, 'routes/l1')), true);
+await check('a phone saves the order of its route',
+  setDoc(doc(phone, 'routes/l1'), { order: ['fA:loc_a', 'fA:loc_b'] }, { merge: true }), true);
+await check('a phone starts a route that had none', setDoc(doc(phone, 'routes/l2'), { lineId: 'l2', order: [] }), true);
+await check('a phone writes down a ride', setDoc(doc(phone, 'routeRuns/run2'), { lineId: 'l1', day: '2026-12-08', points: [] }), true);
+await check('a phone adds a stop to its ride', updateDoc(doc(phone, 'routeRuns/run2'), { points: [{ key: 'fA:loc_a', ...POINT }] }), true);
+await check('a phone reads its own ride back', getDoc(doc(phone, 'routeRuns/run2')), true);
+await check('a phone reads today\'s delivery', getDoc(doc(phone, 'deliveryDays/2026-12-08_l1')), true);
+await check('a phone marks a stop delivered',
+  setDoc(doc(phone, 'deliveryDays/2026-12-08_l1'), {
+    courier: { name: 'Juan', packerId: 'p1' }, startedAt: 5, done: { 'fA:loc_a': { at: 6, by: 'Juan' } }, updatedAt: 6,
+  }, { merge: true }), true);
+await check('a phone opens a day the kitchen has not counted yet',
+  setDoc(doc(phone, 'deliveryDays/2026-12-08_l2'), {
+    date: '2026-12-08', lineId: 'l2', lineName: 'Libreta 2', courier: { name: 'Juan' }, startedAt: 5, done: {}, updatedAt: 5,
+  }), true);
+await check('a phone leaves a line in Movimientos for what it changed',
+  setDoc(doc(phone, 'movements/mvP'), { kind: 'entrega', text: 'Juan guardó la ubicación de Casa 1', by: 'Juan', day: '2026-12-08', ms: 1 }), true);
+
+// The three things it may write on a farm.
+await check('a phone saves the point of a location', updateDoc(doc(phone, 'farms/fA'), { 'geo.loc_a': POINT }), true);
+await check('a phone corrects that point', updateDoc(doc(phone, 'farms/fA'), { 'geo.loc_a': { ...POINT, lat: 42.051 } }), true);
+await check('a phone adds one location to a farm, with its point',
+  updateDoc(doc(phone, 'farms/fD'), {
+    locations: [{ id: 'loc_d1', name: 'Casa 1' }, { id: 'loc_d2', name: 'Casa 2' }],
+    'geo.loc_d2': POINT, updatedAt: new Date(),
+  }), true);
+await check('a phone adds the first location of a farm that had none',
+  updateDoc(doc(phone, 'farms/fE'), { locations: [{ id: 'loc_e1', name: 'Entrada' }] }), true);
+const ROAD_FARM = {
+  name: 'Rancho Nuevo', contactName: '', phone: '', address: '', notes: '', status: 'active',
+  locations: [{ id: 'loc_n1', name: 'Casa Azul' }], deliveryDays: [1, 2, 3, 4, 5, 6],
+  deliveryWindow: '11:00 – 13:00', cycleAnchor: '2026-12-09', defaultPayEvery: 14, graceDays: 3,
+  defaultMealsPerDay: 1, geo: { loc_n1: POINT }, fromDelivery: true,
+  createdAt: new Date(), updatedAt: new Date(), createdBy: 'phone-uid', createdByName: 'Juan',
+};
+await check('a phone writes down a farm nobody had registered', setDoc(doc(phone, 'farms/fRoad'), ROAD_FARM), true);
+
+// And nothing else on it.
+await check('a phone cannot rename a farm', updateDoc(doc(phone, 'farms/fA'), { name: 'Otra' }), false);
+await check('a phone cannot change a farm\'s phone number', updateDoc(doc(phone, 'farms/fD'), { phone: '000' }), false);
+await check('a phone cannot change the days a farm is served', updateDoc(doc(phone, 'farms/fD'), { deliveryDays: [1] }), false);
+await check('a phone cannot put a farm on pause', updateDoc(doc(phone, 'farms/fA'), { status: 'paused' }), false);
+await check('a phone cannot smuggle a change in beside a point',
+  updateDoc(doc(phone, 'farms/fA'), { 'geo.loc_a': POINT, notes: 'x' }), false);
+await check('a phone cannot remove a location',
+  updateDoc(doc(phone, 'farms/fD'), { locations: [{ id: 'loc_d1', name: 'Casa 1' }] }), false);
+await check('a phone cannot rename a location while adding one',
+  updateDoc(doc(phone, 'farms/fD'), {
+    locations: [{ id: 'loc_d1', name: 'CAMBIADA' }, { id: 'loc_d2', name: 'Casa 2' }, { id: 'loc_d3', name: 'Casa 3' }],
+  }), false);
+await check('a phone cannot add two locations in one go',
+  updateDoc(doc(phone, 'farms/fD'), {
+    locations: [{ id: 'loc_d1', name: 'Casa 1' }, { id: 'loc_d2', name: 'Casa 2' }, { id: 'loc_d3', name: 'Casa 3' }, { id: 'loc_d4', name: 'Casa 4' }],
+  }), false);
+await check('a phone cannot add a location carrying anything but a name',
+  updateDoc(doc(phone, 'farms/fD'), {
+    locations: [{ id: 'loc_d1', name: 'Casa 1' }, { id: 'loc_d2', name: 'Casa 2' }, { id: 'loc_d3', name: 'Casa 3', price: 1 }],
+  }), false);
+await check('a phone cannot add a location with no name',
+  updateDoc(doc(phone, 'farms/fD'), {
+    locations: [{ id: 'loc_d1', name: 'Casa 1' }, { id: 'loc_d2', name: 'Casa 2' }, { id: 'loc_d3', name: '' }],
+  }), false);
+await check('a phone cannot delete a farm', deleteDoc(doc(phone, 'farms/fE')), false);
+await check('a phone cannot register a farm as if the office had',
+  setDoc(doc(phone, 'farms/fFake'), { ...ROAD_FARM, fromDelivery: false }), false);
+await check('a phone cannot register a farm with fields of its own',
+  setDoc(doc(phone, 'farms/fFake'), { ...ROAD_FARM, pricePerMeal: 1 }), false);
+await check('a phone cannot register a farm with no location',
+  setDoc(doc(phone, 'farms/fFake'), { ...ROAD_FARM, locations: [] }), false);
+await check('a phone cannot overwrite a farm by "registering" it again', setDoc(doc(phone, 'farms/fA'), ROAD_FARM), false);
+
+await check('a phone cannot turn a farm\'s points into something that is not points',
+  updateDoc(doc(phone, 'farms/fA'), { geo: 'x' }), false);
+await check('a phone cannot put a field of its own on a route',
+  setDoc(doc(phone, 'routes/l1'), { anything: 1 }, { merge: true }), false);
+await check('a phone cannot start a route with a field of its own',
+  setDoc(doc(phone, 'routes/l9'), { lineId: 'l9', order: [], price: 1 }), false);
+await check('a phone saves where the vans leave from',
+  setDoc(doc(phone, 'routes/base'), { kitchen: POINT, updatedAt: new Date() }, { merge: true }), true);
+await check('a phone saves a route whole: its order, what was ridden, what was measured',
+  setDoc(doc(phone, 'routes/l1'), {
+    lineId: 'l1', order: ['fA:loc_a'], extra: [], roundTrip: true,
+    recorded: { at: 1, by: 'Juan', runId: 'run2', order: ['fA:loc_a'] },
+    optimized: { at: 2, source: 'road', m: 10, s: 5, fromM: 12, fromS: 6 },
+    updatedAt: new Date(), updatedByName: 'Juan',
+  }, { merge: true }), true);
+await check('a phone cannot put a field of its own on a ride',
+  setDoc(doc(phone, 'routeRuns/run2'), { anything: 1 }, { merge: true }), false);
+await check('a phone writes a ride whole, as the app does',
+  setDoc(doc(phone, 'routeRuns/run3'), {
+    lineId: 'l1', lineName: 'Libreta 1', day: '2026-12-08', by: 'Juan', startedAt: 1, finishedAt: null,
+    kitchen: POINT, points: [{ key: 'fA:loc_a', ...POINT }], updatedAt: new Date(),
+  }, { merge: true }), true);
+
+// The wall: nothing of the office.
+console.log('\n--- Entregas: the wall between a phone and the office ---------------');
+await check('a phone cannot list the clients', getDocs(collection(phone, 'clients')), false);
+await check('a phone cannot read one client', getDoc(doc(phone, 'clients/cA')), false);
+await check('a phone cannot find a farm\'s clients', getDocs(query(collection(phone, 'clients'), where('farmId', '==', 'fA'))), false);
+await check('a phone cannot change a client', updateDoc(doc(phone, 'clients/cA'), { mealsPerDay: 9 }), false);
+await check('a phone cannot list the bills', getDocs(collection(phone, 'invoices')), false);
+await check('a phone cannot read one bill', getDoc(doc(phone, 'invoices/cA_2026-08-05')), false);
+await check('a phone cannot settle a bill', updateDoc(doc(phone, 'invoices/cA_2026-08-05'), { paid: 266 }), false);
+await check('a phone cannot list the receipts', getDocs(collection(phone, 'receipts')), false);
+await check('a phone cannot read one receipt', getDoc(doc(phone, 'receipts/rA')), false);
+await check('a phone cannot write a receipt', setDoc(doc(phone, 'receipts/rFake'), { clientId: 'cA', amount: 1 }), false);
+await check('a phone cannot read a conversation', getDoc(doc(phone, 'conversations/cA')), false);
+await check('a phone cannot read a message', getDoc(doc(phone, 'conversations/cA/messages/m1')), false);
+await check('a phone cannot read every thread at once', getDocs(collectionGroup(phone, 'messages')), false);
+await check('a phone cannot see who is on the team', getDocs(collection(phone, 'staff')), false);
+await check('a phone cannot read one team entry', getDoc(doc(phone, `staff/${KITCHEN}`)), false);
+await check('a phone cannot add itself to the team', setDoc(doc(phone, `staff/${PHONE}`), { email: PHONE }), false);
+await check('a phone cannot point a client\'s email at itself', setDoc(doc(phone, `clientEmails/${PHONE}`), { clientId: 'cA' }), false);
+await check('a phone cannot read the kitchen\'s users and their PINs', getDocs(collection(phone, 'packers')), false);
+await check('a phone cannot read one user\'s PIN', getDoc(doc(phone, 'packers/p1')), false);
+await check('a phone cannot read the packing record', getDoc(doc(phone, 'packRuns/2026-12-08_l1')), false);
+await check('a phone cannot read what is programmed', getDocs(collection(phone, 'scheduled')), false);
+await check('a phone cannot read Movimientos', getDocs(collection(phone, 'movements')), false);
+await check('a phone cannot write a movement as if it were the office',
+  setDoc(doc(phone, 'movements/mvQ'), { kind: 'pago', text: 'Pago de $100' }), false);
+await check('a phone cannot change the price list', setDoc(doc(phone, 'config/pricing'), { tiers: [] }), false);
+await check('a phone cannot change which locations a libreta has',
+  setDoc(doc(phone, 'config/packing'), { lines: [] }), false);
+await check('a phone cannot list everybody\'s profile', getDocs(collection(phone, 'users')), false);
+
+// And of the delivery lists themselves, only what it needs.
+await check('a phone cannot list who may deliver', getDocs(collection(phone, 'couriers')), false);
+await check('a phone cannot make itself a courier', setDoc(doc(phone, `couriers/${'b'.repeat(64)}`), { name: 'Yo', lineId: 'l2' }), false);
+await check('a phone cannot change a courier\'s libreta', updateDoc(doc(phone, `couriers/${CODE}`), { lineId: 'l2' }), false);
+await check('a phone cannot list the other phones', getDocs(collection(phone, 'deliveryAccounts')), false);
+await check('a phone cannot read another phone\'s entry', getDoc(doc(phone, `deliveryAccounts/${OTHER_PHONE}`)), false);
+await check('a phone cannot activate another phone',
+  setDoc(doc(phone, 'deliveryAccounts/yo@ajeno.com'), { email: 'yo@ajeno.com' }), false);
+await check('a phone cannot delete a route', deleteDoc(doc(phone, 'routes/l1')), false);
+await check('a phone cannot list every route', getDocs(collection(phone, 'routes')), false);
+await check('a phone cannot list every ride', getDocs(collection(phone, 'routeRuns')), false);
+await check('a phone cannot delete a ride', deleteDoc(doc(phone, 'routeRuns/run1')), false);
+await check('a phone cannot change what the kitchen counted for a stop',
+  setDoc(doc(phone, 'deliveryDays/2026-12-08_l1'), { load: { 'fA:loc_a': { people: 0, plates: 0, bags: 0 } } }, { merge: true }), false);
+await check('a phone cannot open a day with a count of its own',
+  setDoc(doc(phone, 'deliveryDays/2026-12-09_l1'), { date: '2026-12-09', lineId: 'l1', load: {} }), false);
+await check('a phone cannot open a day under another day\'s name',
+  setDoc(doc(phone, 'deliveryDays/2026-12-10_l1'), { date: '2026-12-11', lineId: 'l1', lineName: 'x', done: {}, updatedAt: 1 }), false);
+await check('a phone cannot move a day to another libreta',
+  setDoc(doc(phone, 'deliveryDays/2026-12-08_l1'), { lineId: 'l2' }, { merge: true }), false);
+await check('a phone still marks a stop when the libreta was renamed meanwhile',
+  setDoc(doc(phone, 'deliveryDays/2026-12-08_l1'), {
+    date: '2026-12-08', lineId: 'l1', lineName: 'Ruta Norte', done: { 'fA:loc_b': { at: 7, by: 'Juan' } }, updatedAt: 7,
+  }, { merge: true }), true);
+await check('a phone takes a stop back', updateDoc(doc(phone, 'deliveryDays/2026-12-08_l1'), { 'done.fA:loc_b': deleteField() }), true);
+await check('a phone cannot delete a day', deleteDoc(doc(phone, 'deliveryDays/2026-12-08_l1')), false);
+await check('a phone cannot list every day', getDocs(collection(phone, 'deliveryDays')), false);
+
+console.log('\n--- Entregas: everybody else ------------------------------------------');
+await check('the office activates a phone', setDoc(doc(admin, 'deliveryAccounts/nuevo@aguilacocina.app'), { email: 'nuevo@aguilacocina.app' }), true);
+await check('the office lists the phones', getDocs(collection(admin, 'deliveryAccounts')), true);
+await check('the office publishes a courier', setDoc(doc(admin, `couriers/${'c'.repeat(64)}`), { packerId: 'p2', name: 'Ana', lineId: 'l2' }), true);
+await check('the office lists the couriers', getDocs(collection(admin, 'couriers')), true);
+await check('the office withdraws a courier', deleteDoc(doc(admin, `couriers/${'c'.repeat(64)}`)), true);
+await check('the office reads every route', getDocs(collection(admin, 'routes')), true);
+await check('the office changes a route', setDoc(doc(admin, 'routes/l1'), { order: [] }, { merge: true }), true);
+await check('the office cannot delete a route either', deleteDoc(doc(admin, 'routes/l1')), false);
+await check('the office reads every ride', getDocs(collection(admin, 'routeRuns')), true);
+await check('the office deletes a ride taken by mistake', deleteDoc(doc(admin, 'routeRuns/run1')), true);
+await check('the kitchen writes what goes to each stop',
+  setDoc(doc(admin, 'deliveryDays/2026-12-08_l1'), { load: { 'fA:loc_a': { people: 3, plates: 5, bags: 1 } } }, { merge: true }), true);
+await check('the office reads every delivery day', getDocs(collection(admin, 'deliveryDays')), true);
+
+await check('a client cannot read the route', getDoc(doc(rafa, 'routes/l1')), false);
+await check('a client cannot read a delivery day', getDoc(doc(rafa, 'deliveryDays/2026-12-08_l1')), false);
+await check('a client cannot look up a courier', getDoc(doc(rafa, `couriers/${CODE}`)), false);
+await check('a client cannot read the phones', getDoc(doc(rafa, `deliveryAccounts/${PHONE}`)), false);
+await check('a client cannot move their own farm\'s point', updateDoc(doc(rafa, 'farms/fA'), { 'geo.loc_a': POINT }), false);
+await check('a client still reads their own farm', getDoc(doc(rafa, 'farms/fA')), true);
+await check('a client cannot write a movement as a phone', setDoc(doc(rafa, 'movements/mvR'), { kind: 'entrega', text: 'x' }), false);
+await check('an account on no list cannot read the route', getDoc(doc(outsider, 'routes/l1')), false);
+await check('an account on no list cannot list the farms', getDocs(collection(outsider, 'farms')), false);
+await check('an account on no list cannot look up a courier', getDoc(doc(outsider, `couriers/${CODE}`)), false);
+await check('an account on no list cannot put itself on the delivery list',
+  setDoc(doc(outsider, `deliveryAccounts/${OUTSIDER}`), { email: OUTSIDER }), false);
+await check('anon cannot read the route', getDoc(doc(anon, 'routes/l1')), false);
+await check('anon cannot look up a courier', getDoc(doc(anon, `couriers/${CODE}`)), false);
+
+// Cutting a phone off is one delete, and it is immediate.
+await check('the office cuts a phone off', deleteDoc(doc(admin, `deliveryAccounts/${PHONE}`)), true);
+await check('a phone that was cut off no longer lists the farms', getDocs(collection(phone, 'farms')), false);
+await check('a phone that was cut off no longer reads the route', getDoc(doc(phone, 'routes/l1')), false);
+await check('a phone that was cut off can no longer save a point', updateDoc(doc(phone, 'farms/fA'), { 'geo.loc_a': POINT }), false);
 
 console.log('\n--- The first administrator ------------------------------------');
 

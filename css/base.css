@@ -547,6 +547,25 @@ img, svg { display: block; max-width: 100%; }
   }
 }
 
+/* A short screen — a 768-line laptop with the browser's own bars on it — has
+   under 650 lines for the rail, and it carries nine places, the language and
+   the version. The places give up height before anything is covered. */
+@media (min-width: 900px) and (max-height: 800px) {
+  .tabbar { padding-block: var(--s3); }
+  .tabbar__brand { padding-bottom: var(--s3); }
+  .tab { height: 52px; }
+}
+@media (min-width: 900px) and (max-height: 700px) {
+  .tabbar { gap: 2px; }
+  .tabbar__brand { padding-bottom: var(--s2); }
+  .tab { height: 46px; gap: 1px; }
+  .tab svg { width: 20px; height: 20px; }
+}
+@media (min-width: 900px) and (max-height: 610px) {
+  .tab { height: 40px; }
+  .tab svg { width: 18px; height: 18px; }
+}
+
 /* Past 1280px the rail has room for its labels. */
 @media (min-width: 1280px) {
   #app.app--shell { grid-template-columns: var(--rail-w-wide) minmax(0, 1fr); }
@@ -569,6 +588,13 @@ img, svg { display: block; max-width: 100%; }
     margin: 0 0 0 auto;
     border-width: 0;
   }
+}
+/* The wide rail's rows are already short; on a short screen, a little shorter. */
+@media (min-width: 1280px) and (max-height: 700px) {
+  .tab { height: 42px; gap: var(--s3); }
+}
+@media (min-width: 1280px) and (max-height: 610px) {
+  .tab { height: 36px; }
 }
 
 /* --- Pointer affordances --------------------------------------------------

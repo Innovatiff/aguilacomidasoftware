@@ -846,3 +846,112 @@
 .langsw__opt:hover { color: var(--text); }
 .langsw__opt.is-active { background: var(--ink-800); color: #fff; }
 .langsw--short .langsw__opt { padding: 4px 9px; font-size: 12px; letter-spacing: .04em; }
+
+/* --- A route, laid out (js/ui/route-plan.js) ---------------------------------
+   Shared by the delivery app and the panel's Entregas screen: the count, the
+   picture of the stops, the suggestion and the ordered list. */
+
+.rp__sum {
+  display: flex; align-items: center; gap: var(--s4);
+  padding: var(--s4); border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.rp__big { flex: none; display: flex; flex-direction: column; align-items: center; min-width: 64px; }
+.rp__count { font-size: var(--fs-3xl); font-weight: 700; letter-spacing: -.04em; line-height: 1; }
+.rp__countl { font-size: var(--fs-xs); font-weight: 600; color: var(--text-soft); }
+.rp__facts { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.rp__fact { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; font-size: var(--fs-sm); color: var(--text-soft); }
+.rp__fact strong { font-size: var(--fs-md); font-weight: 700; color: var(--text); letter-spacing: -.01em; }
+.rp__fact svg { width: 15px; height: 15px; align-self: center; flex: none; }
+.rp__fact--warn { color: var(--warn-600); font-weight: 600; }
+.rp__fact--ok { color: var(--ok-600); font-weight: 600; }
+
+.rp__frame {
+  border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--surface); overflow: hidden;
+}
+/* On the office's screen the picture and the list sit side by side, so the
+   picture keeps a size it can be read at instead of filling the page. */
+@media (min-width: 1100px) {
+  .rp { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 12fr); gap: var(--s5); align-items: start; }
+}
+/* Between a phone and that: one column, the picture no wider than it is useful. */
+@media (min-width: 700px) and (max-width: 1099px) {
+  .rp__frame { max-width: 560px; }
+}
+.rp__map { display: block; width: 100%; height: auto; background:
+  linear-gradient(var(--ink-50) 1px, transparent 1px) 0 0 / 100% 34px,
+  linear-gradient(90deg, var(--ink-50) 1px, transparent 1px) 0 0 / 34px 100%; }
+.rp__line { fill: none; stroke: var(--brand-500); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+.rp__ghost { fill: none; stroke: var(--ink-300); stroke-width: 1.6; stroke-dasharray: 4 4; stroke-linejoin: round; }
+.rp__dot { fill: var(--ink-800); stroke: #fff; stroke-width: 1.5; }
+.rp__num { fill: #fff; font: 700 9.5px var(--font); }
+.rp__home { fill: var(--brand-500); stroke: #fff; stroke-width: 1.5; }
+.rp__homet { fill: #fff; font: 700 10px var(--font); }
+.rp__legend {
+  display: flex; flex-wrap: wrap; gap: 4px var(--s4);
+  padding: var(--s2) var(--s3); border-top: 1px solid var(--border);
+  font-size: var(--fs-xs); color: var(--text-soft);
+}
+.rp__legend span { display: inline-flex; align-items: center; gap: 6px; }
+.rp__key { display: inline-block; width: 10px; height: 10px; border-radius: var(--r-full); background: var(--ink-800); }
+.rp__key--home { border-radius: 3px; background: var(--brand-500); }
+.rp__key--ghost { width: 16px; height: 0; border-radius: 0; background: none; border-top: 2px dashed var(--ink-300); }
+
+.rp__offer {
+  display: flex; flex-direction: column; gap: var(--s3);
+  padding: var(--s4); border-radius: var(--r-lg);
+  background: var(--ok-50); border: 1px solid rgba(22, 163, 74, .25);
+}
+.rp__offert { font-size: var(--fs-xs); font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--ok-600); }
+.rp__offern { font-size: var(--fs-sm); color: var(--ink-600); }
+.rp__offern strong { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -.02em; color: var(--text); }
+.rp__save { font-size: var(--fs-base); font-weight: 650; color: var(--ok-600); }
+.rp__seg { align-self: flex-start; }
+
+.rp__listh {
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3);
+  font-size: var(--fs-xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-soft);
+}
+.rp__hint { font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--text-faint); }
+.rp__list {
+  display: flex; flex-direction: column;
+  border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: hidden;
+}
+.rp__row {
+  display: flex; align-items: center; gap: var(--s3);
+  min-height: 60px; padding: var(--s2) var(--s2) var(--s2) var(--s4);
+  background: var(--surface);
+}
+.rp__row + .rp__row { border-top: 1px solid var(--border); }
+.rp__n {
+  flex: none; display: grid; place-items: center; width: 30px; height: 30px;
+  border-radius: var(--r-full); background: var(--ink-800); color: #fff;
+  font-size: var(--fs-sm); font-weight: 700;
+}
+.rp__n--none { background: var(--warn-50); color: var(--warn-600); }
+.rp__what { flex: 1; min-width: 0; padding: 4px 0; }
+.rp__farm { font-size: var(--fs-xs); font-weight: 600; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp__place { font-size: var(--fs-md); font-weight: 650; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s3); font-size: var(--fs-xs); color: var(--text-soft); margin-top: 2px; }
+.rp__meta a { color: var(--brand-700); font-weight: 600; text-decoration: none; }
+.rp__moved { font-weight: 700; color: var(--ok-600); }
+.rp__grip {
+  flex: none; display: grid; place-items: center; width: 44px; height: 44px;
+  color: var(--ink-300); cursor: grab; touch-action: none; border-radius: var(--r-md);
+}
+.rp__grip svg { width: 20px; height: 20px; }
+/* The office's screen: a stop's details, one press away from its row. */
+.rp__more {
+  flex: none; display: grid; place-items: center; width: 40px; height: 44px;
+  color: var(--ink-400); border-radius: var(--r-md);
+}
+.rp__more svg { width: 20px; height: 20px; }
+.rp__more:hover { background: var(--ink-50); color: var(--ink-700); }
+.rp__grip:active { cursor: grabbing; background: var(--ink-50); color: var(--ink-600); }
+.rp__row.is-dragging {
+  position: relative; z-index: 2;
+  box-shadow: var(--sh-3); border-radius: var(--r-md);
+  background: var(--surface);
+}
+.rp__list.is-sorting { user-select: none; }

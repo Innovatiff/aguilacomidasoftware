@@ -14,10 +14,20 @@ rules_version = '2';
  *                           Ajustes → Equipo.
  *   clientEmails/{email}  — belongs to one client. Written when the kitchen
  *                           registers that person or changes their email.
+ *   deliveryAccounts/{email} — a phone that runs Entregas, and nothing else.
+ *                           Written when the office activates a phone in
+ *                           Entregas → Teléfonos.
  *
  * So onboarding anybody is the same act: type their email into the panel. No
  * Firestore documents to hand-write, no access codes to read over the phone,
  * and nothing in this file to edit after the first day.
+ *
+ * **A delivery phone is not staff, on purpose.** It sees the farms and their
+ * locations, the route, and what goes to each stop today — and none of what
+ * the office works with: no client's file, no bill, no receipt, no message,
+ * no report, no team list. That wall is here, in the database, and not only
+ * in which buttons the app shows: a phone lost on a farm road, or taken apart
+ * by somebody curious, holds a key that opens the route and nothing more.
  *
  * Why not simply "has an Auth account"? Because this project's API key is
  * public — it ships in the browser — and Firebase's account-creation endpoint
@@ -55,6 +65,17 @@ service cloud.firestore {
     function isAdmin() {
       return myEmail() != ''
         && exists(/databases/$(database)/documents/staff/$(myEmail()));
+    }
+
+    /**
+     * A phone the office activated for Entregas.
+     *
+     * Its own list, not a kind of staff: `isAdmin()` opens everything, and
+     * the whole point of this account is that it does not.
+     */
+    function isDelivery() {
+      return myEmail() != ''
+        && exists(/databases/$(database)/documents/deliveryAccounts/$(myEmail()));
     }
 
     /**
@@ -184,10 +205,71 @@ service cloud.firestore {
     // the farm they eat at — the app shows its name and delivery window — and
     // can never write it: the price is an agreement between the kitchen and the
     // farm, not something the person eating gets a say in.
+    //
+    // A delivery phone reads them all — a route is a list of farms and their
+    // locations — and may write exactly three things, each of them something
+    // only the person standing there can know:
+    //
+    //   the point of a location (`geo`): where it is, taken on the spot;
+    //   one new location at the end of a farm's list, nothing else moved;
+    //   a farm nobody had written down yet, with the locations found there.
+    //
+    // Never a name, a phone number, the days it is served or anything else
+    // the office agreed with the farm; never a location removed or renamed.
     match /farms/{farmId} {
-      allow get: if isAdmin() || (farmId != '' && myFarm() == farmId);
-      allow list: if isAdmin();
+      // The worker's own farm first: their app reads it on every start, and
+      // this order answers them without looking at the delivery list at all.
+      allow get: if isAdmin() || (farmId != '' && myFarm() == farmId) || isDelivery();
+      allow list: if isAdmin() || isDelivery();
       allow write: if isAdmin();
+
+      allow update: if isDelivery()
+        // The points stay a list of points by location, whatever else is tried.
+        && request.resource.data.get('geo', {}) is map
+        && (
+          changed().hasOnly(['geo'])
+          || (changed().hasOnly(['geo', 'locations', 'updatedAt']) && addsOneLocation())
+        );
+      allow create: if isDelivery() && isFarmFromTheRoad();
+    }
+
+    /** The farm's list of locations as it was, plus exactly one at the end. */
+    function addsOneLocation() {
+      let before = resource.data.get('locations', []);
+      let after = request.resource.data.get('locations', []);
+      return after is list
+        && after.size() == before.size() + 1
+        // (An empty stretch of a list cannot be asked for, so a farm with no
+        // locations yet is its own case.)
+        && (before.size() == 0 || after[0:before.size()] == before)
+        && isLocation(after[before.size()]);
+    }
+
+    function isLocation(place) {
+      return place is map
+        && place.keys().hasOnly(['id', 'name'])
+        && place.id is string && place.id.size() > 0 && place.id.size() <= 40
+        && place.name is string && place.name.size() > 0 && place.name.size() <= 80;
+    }
+
+    /**
+     * A farm written from a delivery phone: a name and the locations found
+     * there, marked as coming from the road so the office can complete it.
+     * The same fields the kitchen's own «Nueva farma» writes, and no others.
+     */
+    function isFarmFromTheRoad() {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          'name', 'contactName', 'phone', 'address', 'notes', 'status', 'locations',
+          'deliveryDays', 'deliveryWindow', 'cycleAnchor', 'defaultPayEvery', 'graceDays',
+          'defaultMealsPerDay', 'geo', 'fromDelivery',
+          'createdAt', 'updatedAt', 'createdBy', 'createdByName',
+        ])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 80
+        && data.status == 'active'
+        && data.fromDelivery == true
+        && data.locations is list && data.locations.size() >= 1 && data.locations.size() <= 6
+        && isLocation(data.locations[0]);
     }
 
     /* --- clients (the people who eat) ------------------------------------------ */
@@ -319,6 +401,13 @@ service cloud.firestore {
         && request.resource.data.kind is string
         && request.resource.data.text is string
         && request.resource.data.text.size() <= 500;
+      // A delivery phone writes down what it changed — a point saved, a new
+      // location — as its own kind of line, so the office can see who put a
+      // house where. It cannot read the record it is adding to.
+      allow create: if isDelivery()
+        && request.resource.data.kind == 'entrega'
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 500;
       allow update, delete: if false;
     }
 
@@ -328,6 +417,84 @@ service cloud.firestore {
     // worker still reads only their own thread.
     match /{path=**}/messages/{messageId} {
       allow read: if isAdmin();
+    }
+
+    /* --- Entregas ------------------------------------------------------------------ */
+
+    // Which accounts are delivery phones. Document id is the lowercased
+    // address, as in `staff`. The office writes it when it activates a phone
+    // and deletes it to cut that phone off — at once, wherever it is. A phone
+    // may look itself up, which is how the app knows what it is.
+    match /deliveryAccounts/{email} {
+      allow get: if isAdmin() || (signedIn() && email == myEmail());
+      allow list: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // Who may deliver, as the phones see it: one document per person, named
+    // by a scramble of their PIN, holding their name and the libreta the
+    // office gave them. A phone can ask for one only by that name — so it has
+    // to be told the PIN to find out whose it is — and can never list them.
+    // The PINs themselves stay in `packers`, which no phone can read.
+    match /couriers/{code} {
+      allow get: if isAdmin() || isDelivery();
+      allow list: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // A libreta's route: the order its stops are driven in, and where the
+    // vans leave from. Read and corrected from the road as well as from the
+    // office; never deleted, because the morning's delivery reads it.
+    match /routes/{routeId} {
+      allow get: if isAdmin() || isDelivery();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin();
+      // A phone writes the fields a route is made of, and no others.
+      allow create, update: if isDelivery()
+        && request.resource.data.keys().hasOnly([
+             'lineId', 'order', 'extra', 'roundTrip', 'recorded', 'optimized',
+             'kitchen', 'updatedAt', 'updatedByName',
+           ]);
+      allow delete: if false;
+    }
+
+    // One ride along a route, written down stop by stop as it happens: who,
+    // when, and the point taken at each place. It is what an order is
+    // compared against, so the phone that is riding writes it.
+    match /routeRuns/{runId} {
+      allow get: if isAdmin() || isDelivery();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin();
+      allow create, update: if isDelivery()
+        && request.resource.data.keys().hasOnly([
+             'lineId', 'lineName', 'day', 'by', 'startedAt', 'finishedAt',
+             'kitchen', 'points', 'updatedAt',
+           ]);
+      allow delete: if isAdmin();
+    }
+
+    // One libreta's delivery on one day. Two hands write it, and each only
+    // its own half: the kitchen's computers put in what goes to each stop
+    // (`load`), counted from the people it packed for; the phone puts in what
+    // it did — who is driving, which stops were handed over and when. A phone
+    // cannot change the count it is delivering against.
+    match /deliveryDays/{dayId} {
+      allow get: if isAdmin() || isDelivery();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin();
+      // A phone may be first to the day — out before any computer was opened —
+      // and then it opens the record under its true name and nothing else.
+      allow create: if isDelivery()
+        && request.resource.data.keys().hasOnly([
+             'date', 'lineId', 'lineName', 'courier', 'startedAt', 'finishedAt',
+             'done', 'updatedAt',
+           ])
+        && request.resource.data.date is string
+        && request.resource.data.lineId is string
+        && dayId == request.resource.data.date + '_' + request.resource.data.lineId;
+      allow update: if isDelivery()
+        && changed().hasOnly(['courier', 'startedAt', 'finishedAt', 'done', 'updatedAt', 'lineName']);
+      allow delete: if false;
     }
 
     /* --- everything else ------------------------------------------------------- */

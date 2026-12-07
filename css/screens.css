@@ -1264,3 +1264,77 @@ button.rmenu__item:disabled { opacity: .55; cursor: default; }
 .sched__ico--who   { background: #4a5568; }
 .sched__ico--new   { background: #6b4fa0; }
 .sched__ico--money { background: var(--brand-500); }
+
+/* --- Entregas (the office's side) ----------------------------------------------
+   Phones, who delivers, routes and today's deliveries. The drivers' own app
+   has its own sheet (entregas.css); nothing here is loaded on a phone. */
+
+.dv-grid { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: start; }
+
+.dv-ico {
+  flex: none; display: grid; place-items: center;
+  width: 40px; height: 40px; border-radius: var(--r-md);
+  background: var(--ink-100); color: var(--ink-700);
+}
+.dv-ico svg { width: 22px; height: 22px; }
+.dv-ico--warn { background: var(--warn-50); color: var(--warn-600); }
+
+/* Where the vans leave from: what it is, and the button that shows it — under
+   it rather than beside it when there is no room for both. */
+.dv-kitchen { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; }
+.dv-kitchen__what { display: flex; align-items: center; gap: var(--s3); flex: 1 1 260px; min-width: 0; }
+
+/* The app's own card: its code on the left, its address on the right. */
+.dv-app { display: flex; gap: var(--s5); align-items: center; flex-wrap: wrap; }
+.dv-app__qr { flex: none; padding: var(--s2); border: 1px solid var(--border); border-radius: var(--r-md); background: #fff; line-height: 0; }
+.dv-qr { display: block; max-width: 100%; height: auto; }
+.dv-url {
+  font-family: var(--font-num); font-size: var(--fs-md); font-weight: 650;
+  padding: var(--s3) var(--s4); border-radius: var(--r-md);
+  background: var(--ink-50); border: 1px solid var(--border);
+  overflow-wrap: anywhere; user-select: all;
+}
+
+/* What to do, numbered. */
+.dv-steps { margin: 0; padding-left: 1.5em; list-style: decimal; display: grid; gap: 6px; font-size: var(--fs-sm); line-height: 1.5; color: var(--text); }
+.dv-steps li { padding-left: 2px; }
+.dv-steps li::marker { font-weight: 700; color: var(--brand-700); }
+.dv-rules { border-color: var(--warn-500); }
+
+/* Today's progress. */
+.dv-bar { height: 10px; border-radius: var(--r-full); background: var(--ink-150); overflow: hidden; }
+.dv-bar span { display: block; height: 100%; border-radius: var(--r-full); background: var(--ok-500); transition: width 320ms var(--ease); }
+
+.dv-stops { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
+.dv-stop { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); }
+.dv-stop + .dv-stop { border-top: 1px solid var(--border); }
+.dv-stop__n {
+  flex: none; display: grid; place-items: center; width: 30px; height: 30px;
+  border-radius: var(--r-full); background: var(--ink-800); color: #fff;
+  font-size: var(--fs-sm); font-weight: 700;
+}
+.dv-stop__n svg { width: 16px; height: 16px; }
+.dv-stop.is-done .dv-stop__n { background: var(--ok-500); }
+.dv-stop__what { flex: 1; min-width: 0; }
+.dv-stop__farm { font-size: var(--fs-xs); font-weight: 600; color: var(--text-soft); }
+.dv-stop__place { font-size: var(--fs-md); font-weight: 650; letter-spacing: -.01em; }
+.dv-stop__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s3); font-size: var(--fs-xs); color: var(--text-soft); margin-top: 2px; }
+.dv-stop__meta a { color: var(--brand-700); font-weight: 600; text-decoration: none; }
+.dv-stop__end { flex: none; display: grid; justify-items: end; gap: 1px; font-size: var(--fs-sm); text-align: right; }
+.dv-stop__end span { font-size: var(--fs-xs); color: var(--text-soft); }
+
+/* A phone's activation code, big enough to read out loud across a desk. */
+.dv-codebox { text-align: center; padding: var(--s4); border-radius: var(--r-lg); background: var(--ink-50); border: 1px solid var(--border); }
+.dv-codebox__l { font-size: var(--fs-xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-soft); }
+.dv-code { font-family: var(--font-num); font-size: 2.1rem; font-weight: 750; letter-spacing: .12em; user-select: all; margin-top: 4px; }
+.dv-scan { display: flex; gap: var(--s4); align-items: center; flex-wrap: wrap; }
+.dv-scan > :last-child { flex: 1 1 200px; min-width: 0; }
+.dv-app > :last-child { flex: 1 1 300px; min-width: 0; }
+.dv-scan__qr { flex: none; padding: var(--s2); border: 1px solid var(--border); border-radius: var(--r-md); background: #fff; line-height: 0; }
+.dv-mono { font-family: var(--font-num); font-size: var(--fs-sm); overflow-wrap: anywhere; user-select: all; }
+
+.dv-more > summary {
+  cursor: pointer; padding: var(--s2) var(--s1); font-size: var(--fs-sm); font-weight: 600; color: var(--text-soft);
+}
+.dv-more[open] > summary { margin-bottom: var(--s2); }
+.dv-recorded { gap: var(--s3); flex-wrap: wrap; }

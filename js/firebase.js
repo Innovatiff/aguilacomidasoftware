@@ -7,18 +7,19 @@
  * exactly one place and screens never import a CDN URL directly.
  */
 
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.17.1/firebase-app.js';
+import { initializeApp, deleteApp } from 'https://www.gstatic.com/firebasejs/12.17.1/firebase-app.js';
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword,
   createUserWithEmailAndPassword, signOut, updateProfile,
   sendPasswordResetEmail, setPersistence, browserLocalPersistence,
   EmailAuthProvider, reauthenticateWithCredential, updatePassword,
+  initializeAuth, inMemoryPersistence,
 } from 'https://www.gstatic.com/firebasejs/12.17.1/firebase-auth.js';
 import {
   getFirestore, collection, collectionGroup, doc, getDoc, getDocs, setDoc,
   addDoc, updateDoc, deleteDoc, onSnapshot, query, where, orderBy, limit,
   startAfter, serverTimestamp, Timestamp, increment, arrayUnion, arrayRemove,
-  writeBatch, runTransaction, initializeFirestore,
+  writeBatch, runTransaction, initializeFirestore, deleteField, FieldPath,
   persistentLocalCache, persistentMultipleTabManager,
 } from 'https://www.gstatic.com/firebasejs/12.17.1/firebase-firestore.js';
 import { t } from './lib/i18n.js';
@@ -76,8 +77,31 @@ export {
   collection, collectionGroup, doc, getDoc, getDocs, setDoc, addDoc, updateDoc,
   deleteDoc, onSnapshot, query, where, orderBy, limit, startAfter,
   serverTimestamp, Timestamp, increment, arrayUnion, arrayRemove,
-  writeBatch, runTransaction,
+  writeBatch, runTransaction, deleteField, FieldPath,
 };
+
+/**
+ * Creates an account without disturbing the one signed in here.
+ *
+ * Creating an account signs that account in — on the same sign-in, which is
+ * the office's. So it is done on a second, throw-away connection that keeps
+ * nothing on this computer and is closed straight after: the panel stays who
+ * it was. Used to give a delivery phone its own account from Entregas →
+ * Teléfonos, without a trip to the Firebase console.
+ *
+ * @returns {Promise<string>} the new account's uid
+ */
+export async function createAccount(email, password) {
+  const aside = initializeApp(firebaseConfig, `aside-${Date.now()}`);
+  try {
+    const asideAuth = initializeAuth(aside, { persistence: inMemoryPersistence });
+    const made = await createUserWithEmailAndPassword(asideAuth, email, password);
+    await signOut(asideAuth).catch(() => {});
+    return made.user.uid;
+  } finally {
+    deleteApp(aside).catch(() => {});
+  }
+}
 
 /** Firestore Timestamp | Date | null -> Date | null */
 export function toDate(value) {

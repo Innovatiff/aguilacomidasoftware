@@ -1378,6 +1378,121 @@ Tres reglas más que salieron al revisar todo esto:
 - **Un doble clic en un botón que abre una hoja** ya no la cierra: el segundo
   clic caía en el fondo oscuro y la hoja desaparecía antes de verse.
 
+### Versión 87: Entregas, la app de los repartidores
+
+Después de empacar, dos personas salen a repartir, cada una con su libreta.
+**Entregas** es una app aparte para sus teléfonos:
+
+```
+https://<tu-dominio>/entregas
+```
+
+Se abre en el navegador del teléfono y se instala con **Agregar a pantalla de
+inicio**. Tiene su propio icono y su propio código (`entregas.html`,
+`js/entregas/`): no carga nada del panel y ninguna de sus pantallas tiene un
+enlace hacia la oficina.
+
+**Por qué coordenadas.** Las direcciones de las farmas no sirven en un mapa
+(«la casa blanca después del segundo invernadero»). Así que de cada ubicación
+se guarda **el punto** —latitud y longitud— tomado con el teléfono, parado
+ahí. Con los puntos se arma la ruta, se calcula el mejor orden y el mapa del
+teléfono lleva al repartidor a la puerta.
+
+#### Ponerla en marcha (una sola vez)
+
+1. **Publica las reglas nuevas** (paso 13). En el panel, **Entregas** te lo
+   pide con un botón **Copiar las reglas** para pegarlas en Firebase. Sin
+   esto los teléfonos de los repartidores no pueden entrar.
+2. **Activa cada teléfono**: panel → **Entregas → Teléfonos → Activar un
+   teléfono**. Te da un código (`K7M2-X9QD`), un enlace y un QR. En el
+   teléfono: abre la dirección, instálala y escribe el código dentro de la
+   app. Se hace una vez; ese teléfono queda como teléfono de entregas.
+3. **Di quién entrega**: panel → **Entregas → Repartidores**. Cada persona
+   usa **su PIN de la cocina**; aquí se le asigna **su libreta** y, si quieres,
+   el permiso de **armar y cambiar la ruta**. También se puede crear a
+   alguien que sólo entrega.
+
+Si la cuenta del teléfono no se pudo crear sola, la misma pantalla muestra
+el correo y la contraseña exactos para crearla a mano en Firebase →
+Authentication.
+
+#### Armar la ruta (se hace una vez por libreta)
+
+Con una cuenta de la oficina —o con un repartidor que tenga el permiso—:
+
+1. Abre la app y toca **Armar la ruta** en la libreta.
+2. En la cocina, antes de salir: **Guardar aquí** (el punto de salida).
+3. En cada parada: toca la ubicación en la que estás y **Guardar este punto**.
+   La pantalla muestra la precisión del GPS (±8 m) mientras mejora; tú decides
+   cuándo guardar. El orden en que las guardas es el orden del recorrido.
+4. ¿Una farma o una ubicación que no estaba en la lista? **Otra parada**: se
+   escoge la farma (o se da de alta con su nombre) y se guarda su punto. Queda
+   en la ruta y en el panel, para completarle los datos y ponerla en su
+   libreta.
+5. **Terminar el recorrido** → *Sí: guardarlo como el orden de la ruta*.
+
+Todo se guarda primero en el teléfono, así que funciona sin señal y sube solo
+cuando la hay.
+
+#### El mejor orden
+
+En **Ver la ruta** (en el teléfono o en el panel → Entregas → Rutas) está el
+dibujo de las paradas y el botón **Buscar el mejor orden**. Calcula el
+recorrido más corto que sale de la cocina, pasa por todas las paradas y
+regresa (o no, según el interruptor), y dice cuánto ahorra: «23.4 km · 30 min
+en vez de 27 km · 35 min». Si conviene, **Usar este orden**. También se puede
+arrastrar cada parada a mano, y volver al orden en que se recorrió.
+
+- Hasta 13 paradas el resultado es el mejor posible, exacto; con más, uno muy
+  cercano.
+- Las distancias se piden **por carretera** a un servicio público de rutas
+  (OSRM, de OpenStreetMap). Sólo se le mandan coordenadas, nunca nombres. Si
+  no contesta, se calcula en línea recta y la pantalla lo dice («estimado»).
+
+#### Entregar (todos los días)
+
+El repartidor abre la app, escribe **su PIN** y ve **su libreta y ninguna
+otra**. En **Entregar**:
+
+- La **siguiente parada** con lo que lleva —bolsas, personas, comidas—, tal
+  como lo contó la cocina esa mañana.
+- **Ir** abre el mapa del teléfono directo al punto guardado.
+- **Entregado** la marca con la hora (y dónde estaba el teléfono). Se puede
+  deshacer.
+- Una parada **sin punto** lo dice, y quien llegue lo guarda ahí mismo.
+- Las ubicaciones donde hoy no come nadie se apartan: no son parada.
+
+Lo que lleva cada parada lo publica sola cualquier computadora del equipo que
+esté abierta (el panel o la cocina), con la misma cuenta que usa el empaque.
+
+#### Lo que ve la oficina
+
+Panel → **Entregas**: por libreta, si ya salió, cuántas paradas van, a qué
+hora se marcó cada una y a cuántos metros del punto; las rutas y sus puntos
+(se puede borrar uno mal tomado); los teléfonos y los repartidores. Cada punto
+guardado, corregido o borrado queda en **Movimientos**, con quién y cuándo.
+
+#### Qué puede ver un teléfono de entregas
+
+La separación está en la base de datos (`firestore.rules`), no en los botones:
+
+| Puede | No puede |
+|---|---|
+| Leer las farmas y sus ubicaciones (con el contacto de la farma) | Leer clientes, saldos, facturas, recibos, mensajes, reportes |
+| Leer las libretas, la ruta y la entrega del día | Leer el equipo, los usuarios de la cocina ni sus PIN |
+| Guardar el punto de una ubicación | Cambiar el nombre, el teléfono o los días de una farma |
+| Agregar una ubicación, o una farma nueva con su nombre | Borrar o renombrar ubicaciones |
+| Marcar paradas y guardar la ruta | Cambiar lo que contó la cocina |
+| | Abrir el panel o la cocina: su cuenta ve «Sin acceso» |
+
+Quitar un teléfono de la lista lo corta en cuanto tiene señal.
+
+Dos cosas para saber: el **PIN** decide qué libreta muestra la app y con qué
+nombre queda lo que se hace; es una identificación entre gente del equipo, no
+una contraseña (la barrera real es la de arriba, entre cualquier teléfono de
+entregas y la oficina). Y en **iPhone** la app instalada no comparte sesión
+con Safari: primero se instala y luego se escribe el código dentro de ella.
+
 ### Español · English
 
 El panel y la cocina se pueden ver **en español o en inglés**. El botón
@@ -1464,10 +1579,11 @@ Las reglas se publican desde la consola, sin instalar nada:
 2. Pega el contenido de `firestore.rules` y **Publicar**.
 
 **Cuándo volver a pegarlas.** Cada vez que cambia `firestore.rules`. La última
-vez fue para **Movimientos** (`movements`, y leer los mensajes de todos los
-clientes de una vez): sólo el equipo los lee y los escribe, y un movimiento
-nunca se cambia ni se borra. La anterior fue para **el Programador**
-(`scheduled`).
+vez fue para **Entregas** (versión 87): los teléfonos de reparto, las rutas y
+las entregas del día. El panel lo detecta solo: en **Entregas** sale el aviso
+con el botón **Copiar las reglas**, y mientras no se publiquen nada de lo
+anterior deja de funcionar. Antes fue para **Movimientos** (`movements`) y
+para **el Programador** (`scheduled`).
 
 **Los índices.** Hacen falta dos, y no se pegan: se crean con un clic. La
 primera vez que abras la ficha de un cliente o su lista de recibos, si falta
@@ -1782,6 +1898,34 @@ packRuns/{YYYY-MM-DD_lineId}     -- una libreta, una mañana; nunca se borra
   packed                         -- por dónde iba
   done, startedAt, finishedAt, updatedAt
 
+deliveryAccounts/{correo}        -- qué cuentas son teléfonos de entregas
+  email, code, label, account ('ready' | 'missing'), addedByName, addedAt
+
+couriers/{sha256 del PIN}        -- quién entrega, como lo ven los teléfonos
+  packerId, name, lineId, canRoute   -- el PIN mismo se queda en `packers`
+
+packers/{id}.delivery            -- lo mismo, del lado de la oficina
+  enabled, lineId, canRoute, code
+
+farms/{id}.geo                   -- el punto de cada ubicación de la farma
+  {locationId | '_'}: { lat, lng, acc, at, by }
+farms/{id}.fromDelivery          -- true: la anotó un repartidor en el camino
+
+routes/{lineId}                  -- el orden en que se recorre una libreta
+  order [farmId:locationId], extra [...], roundTrip
+  recorded { at, by, runId, order }      -- como se recorrió
+  optimized { at, source, m, s, fromM, fromS }
+routes/base                      -- kitchen: el punto de donde salen
+
+routeRuns/{id}                   -- un recorrido, parada por parada
+  lineId, lineName, day, by, startedAt, finishedAt, kitchen, points [...]
+
+deliveryDays/{día}_{lineId}      -- la entrega de una libreta en un día
+  load { parada: { people, plates, bags } }, totals, loadAt, loadBy
+                                 -- lo que contó la cocina (la escribe el panel)
+  courier { name, packerId }, startedAt, finishedAt
+  done { parada: { at, by, lat, lng, acc } }   -- lo que hizo el teléfono
+
 conversations/{clientId}
   clientName, lastMessage, lastAt, lastSenderRole
   unreadAdmin, unreadClient, adminReadAt, clientReadAt
@@ -1821,6 +1965,11 @@ Las reglas en `firestore.rules` descansan en tres cosas:
 - **Los permisos de la cocina no son reglas.** El PIN y lo que cada quien
   puede hacer viven en `packers` y los aplica la pantalla, sobre una cuenta
   compartida que es de administrador. Las reglas no saben quién está sentado.
+- **Un teléfono de entregas no es del equipo.** Su cuenta está en
+  `deliveryAccounts`, no en `staff`: lee las farmas, la ruta y la entrega del
+  día, y escribe sólo puntos, una ubicación nueva, la ruta y sus paradas
+  marcadas. Clientes, cobros, mensajes, reportes y PIN le son negados por la
+  base de datos, no por la pantalla (ver *Versión 87: Entregas*).
 - **El dinero es de un solo sentido.** Los clientes leen `invoices`, `receipts`
   y `deliveries`; sólo la cocina escribe. Un mensaje enviado y un recibo emitido
   no se editan ni se borran, ni siquiera por un administrador.
@@ -1844,12 +1993,30 @@ npm install      # sólo la primera vez
 npm test
 ```
 
-94 pruebas cubren lo que cada quien puede y no puede hacer: que un cliente no
+233 pruebas cubren lo que cada quien puede y no puede hacer: que un cliente no
 alcance a otro —ni siquiera al de su misma ubicación—, que no pueda tocar sus
 facturas, la lista de precios ni las condiciones de su rancho, que nadie se
 agregue solo a `staff` ni reapunte su correo, que un recibo no se pueda editar
-ni borrar, y que la primera cuenta se pueda reclamar exactamente una vez. Ver
+ni borrar, que la primera cuenta se pueda reclamar exactamente una vez, y que
+un teléfono de entregas no lea ni escriba nada de la oficina. Ver
 `tests/rules/README.md`.
+
+### Las otras pruebas
+
+```sh
+node --test tests/unit/*.test.mjs        # la aritmética de las rutas, el PIN, la lista del service worker
+tests/e2e/run.sh entregas.e2e.mjs        # la app de entregas, de punta a punta
+tests/e2e/run.sh panel.e2e.mjs           # Entregas desde el panel
+tests/e2e/run.sh oldrules.e2e.mjs        # con las reglas anteriores todavía publicadas
+tests/e2e/run.sh english.e2e.mjs         # lo mismo en inglés: nada se queda en español
+```
+
+Las de `tests/e2e` abren las páginas reales en un navegador (Playwright), con
+el SDK real de Firebase y las reglas reales, contra los emuladores de
+Firestore y Authentication. El proyecto es ficticio (`demo-aguila`) y toda
+dirección que no sea esta máquina se bloquea: una prueba no puede tocar los
+datos de nadie. Necesitan `npm install` en `tests/rules` (de ahí salen los
+emuladores y el SDK) y Playwright con Chromium.
 
 ---
 

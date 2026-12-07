@@ -1,0 +1,171 @@
+/**
+ * The delivery app's live data.
+ *
+ * Small on purpose. A phone on a farm road pays for every document it reads —
+ * in signal, in battery, and in the kitchen's daily database allowance — so
+ * this listens to exactly what a route is made of and to nothing else:
+ *
+ *   the farms (their names, their locations, the point of each one);
+ *   which locations each libreta has (`config/packing`);
+ *   where the vans leave from (`routes/base`);
+ *   and, for the libreta in hand, its route and today's delivery.
+ *
+ * No clients, no bills, no messages: a delivery phone is not allowed to read
+ * them (firestore.rules), and this file does not ask.
+ */
+
+import { watchFarms } from '../data/farms.js';
+import { watchPacking } from '../data/packing.js';
+import { watchRoute, watchBase, watchDay } from '../data/delivery.js';
+import {
+  routeStops, isPoint, dayView, carrying, sumLoad,
+} from '../lib/route.js';
+import { lineOf } from '../lib/packing.js';
+import { today } from '../lib/dates.js';
+import { watchWaiting } from './sync.js';
+
+export const live = {
+  day: today(),
+  farms: [],
+  packing: null,          // { lines, … } from config/packing
+  base: null,             // { kitchen }
+  routes: {},             // lineId → routes/{lineId} | null
+  days: {},               // lineId → deliveryDays/{day}_{lineId} | null
+  loaded: { farms: false, packing: false },
+  /** What could not be read, by what it was: `{ farms, packing, base, route, day }`. */
+  errors: {},
+};
+
+const listeners = new Set();
+let stops = [];
+const lineStops = new Map();   // lineId → [unsubscribe…]
+let clock = null;
+
+const emit = () => { for (const fn of listeners) fn(live); };
+
+/*
+ * What this phone has decided and the database has not confirmed yet: the
+ * order of a route, the kitchen's point (see sync.js). Read *over* what the
+ * database says, so the screen shows what was chosen. Without it, a write the
+ * database refused would snap back on the screen to the old order while the
+ * new one sat safe in the queue — and whoever was arranging the route would
+ * do it again, and again.
+ */
+let ahead = { routes: {}, kitchen: null };
+watchWaiting((list) => {
+  const routes = {};
+  let kitchen = null;
+  for (const item of list) {
+    if (item.kind === 'route') routes[item.lineId] = { ...(routes[item.lineId] || {}), ...item.data };
+    if (item.kind === 'kitchen' && isPoint(item.data)) kitchen = item.data;
+  }
+  ahead = { routes, kitchen };
+  emit();
+});
+
+/** Tells `fn` now and on every change. Returns the way to stop. */
+export function subscribe(fn) {
+  listeners.add(fn);
+  fn(live);
+  return () => listeners.delete(fn);
+}
+
+const fail = (what) => (error) => { live.errors = { ...live.errors, [what]: error }; emit(); };
+const clearError = (what) => {
+  if (!live.errors[what]) return;
+  const rest = { ...live.errors };
+  delete rest[what];
+  live.errors = rest;
+};
+
+export function startLive() {
+  if (stops.length) return;
+  live.day = today();
+  stops = [
+    watchFarms((farms) => {
+      live.farms = farms; live.loaded.farms = true; clearError('farms'); emit();
+    }, (error) => { live.loaded.farms = true; fail('farms')(error); }),
+    watchPacking((packing) => {
+      live.packing = packing; live.loaded.packing = true; clearError('packing'); emit();
+    }, (error) => { live.loaded.packing = true; fail('packing')(error); }),
+    // Refused until the delivery rules are published: the app still works —
+    // it only does not know where the kitchen is yet.
+    watchBase((base) => { live.base = base; clearError('base'); emit(); }, fail('base')),
+  ];
+  // The day turns over with the app open: a phone left on the dashboard
+  // overnight must not deliver against yesterday.
+  clock = setInterval(() => {
+    if (today() === live.day) return;
+    live.day = today();
+    for (const lineId of [...lineStops.keys()]) { unwatchLine(lineId); watchLine(lineId); }
+    emit();
+  }, 60 * 1000);
+}
+
+/** Listens to one libreta's route and to its delivery today. */
+export function watchLine(lineId) {
+  if (!lineId || lineStops.has(lineId)) return;
+  lineStops.set(lineId, [
+    watchRoute(lineId, (route) => {
+      live.routes = { ...live.routes, [lineId]: route }; clearError('route'); emit();
+    }, fail('route')),
+    watchDay(live.day, lineId, (day) => {
+      live.days = { ...live.days, [lineId]: day }; clearError('day'); emit();
+    }, fail('day')),
+  ]);
+}
+
+function unwatchLine(lineId) {
+  for (const stop of lineStops.get(lineId) || []) { try { stop(); } catch { /* already detached */ } }
+  lineStops.delete(lineId);
+}
+
+export function stopLive() {
+  for (const stop of stops) { try { stop(); } catch { /* already detached */ } }
+  stops = [];
+  for (const lineId of [...lineStops.keys()]) unwatchLine(lineId);
+  clearInterval(clock);
+  clock = null;
+  Object.assign(live, {
+    farms: [], packing: null, base: null, routes: {}, days: {},
+    loaded: { farms: false, packing: false }, errors: {},
+  });
+}
+
+/* --- Read off it --------------------------------------------------------------- */
+
+export const isReady = () => live.loaded.farms && live.loaded.packing;
+
+export const linesNow = () => live.packing?.lines || [];
+export const lineById = (lineId) => lineOf(linesNow(), lineId);
+export const farmById = (farmId) => live.farms.find((farm) => farm.id === farmId) || null;
+export const kitchenPoint = () => ahead.kitchen || live.base?.kitchen || null;
+
+/** A libreta's route as it stands: what the database has, with this phone's own unsent changes over it. */
+export const routeOf = (lineId) => {
+  const stored = live.routes[lineId] || null;
+  const mine = ahead.routes[lineId] || null;
+  return stored || mine ? { ...(stored || {}), ...(mine || {}) } : null;
+};
+
+/** A libreta's stops in the order they are driven, each with its point. */
+export const stopsOf = (lineId, route = routeOf(lineId)) => routeStops({
+  lines: linesNow(), lineId, farms: live.farms, route,
+});
+
+/** Whether the delivery part of the database answered at all — false until its rules are published. */
+export const deliveryRulesMissing = () =>
+  ['base', 'route', 'day'].some((what) => live.errors[what]?.code === 'permission-denied');
+
+/* --- Today ------------------------------------------------------------------------ */
+
+/**
+ * A libreta's stops for today: each with what the kitchen counted for it and
+ * whether it has been handed over (see `dayView` in js/lib/route.js, which the
+ * office's screen reads the same day with).
+ */
+export const dayStops = (lineId) => dayView({
+  stops: stopsOf(lineId), day: live.days[lineId] || null, farms: live.farms,
+});
+
+export { carrying, sumLoad };

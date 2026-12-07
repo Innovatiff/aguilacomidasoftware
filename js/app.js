@@ -13,6 +13,7 @@ import { configureShell, clearShell, setTabBadge, splash, notePath, screen } fro
 import { register, setNotFound, start, stop as stopRouter, go, onNavigate } from './lib/router.js';
 import { startSession, watchSession, session, signOutNow } from './data/session.js';
 import { startStore, stopStore, subscribe, unreadCount } from './data/store.js';
+import { startLoadPublisher } from './data/delivery-load.js';
 import { closeSheets } from './ui/overlay.js';
 import { renderAuth, renderNoAccess } from './screens/login.js';
 import { renderDashboard } from './screens/dashboard.js';
@@ -36,6 +37,7 @@ import { renderMessages } from './screens/messages.js';
 import { renderChat } from './screens/chat.js';
 import { renderSettings } from './screens/settings.js';
 import { renderSchedule } from './screens/schedule.js';
+import { renderDelivery, renderDeliveryRoute } from './screens/delivery.js';
 import { emptyState, button } from './ui/kit.js';
 import { kitchen } from './lib/mode.js';
 import { seatedPacker } from './data/packing.js';
@@ -64,12 +66,15 @@ const TABS = [
   { id: 'packing',  path: '/empaque',  label: t('Empaque'),  icon: 'box' },
   // Last, for the same reason: what is already there does not move.
   { id: 'programador', path: '/programador', label: t('Programador'), icon: 'clock' },
+  // The delivery app's office: its phones, who delivers, the routes, today.
+  { id: 'delivery', path: '/entregas', label: t('Entregas'), icon: 'truck' },
 ];
 
 const host = $('#app');
 let phase = null;          // 'auth' | 'pending' | 'app'
 let routerStarted = false;
 let stopBadge = null;
+let stopLoad = null;
 let leaveNoAccess = null;
 
 splash(host);
@@ -114,6 +119,8 @@ function enter(next) {
     stopRouter();
     stopBadge?.();
     stopBadge = null;
+    stopLoad?.();
+    stopLoad = null;
     stopStore();
     // And whatever was open over the screens: a sheet is hung on the document,
     // not on the page, so it used to stay there over the sign-in form — with
@@ -144,6 +151,9 @@ function enter(next) {
   });
   startStore();
   if (!kitchen()) stopBadge = subscribe(() => setTabBadge('messages', unreadCount()));
+  // What each stop carries today, kept published for the delivery phones —
+  // which cannot read the clients and so cannot count it themselves.
+  stopLoad = startLoadPublisher(() => (kitchen() ? seatedPacker()?.name : '') || session.displayName || '');
 
   // The kitchen's shortcut opens `empaque.html` with no address after it. It
   // is not the panel's home screen that should answer — it is the keypad.
@@ -227,6 +237,10 @@ function registerRoutes() {
   register('/chat/:id', renderChat);
   register('/settings', renderSettings);
   register('/programador', renderSchedule);
+  // Entregas, from the office. The drivers' own app is another page
+  // (entregas.html); this is where it is set up and watched.
+  register('/entregas', renderDelivery);
+  register('/entregas/ruta/:id', renderDeliveryRoute);
 
   setNotFound(() => {
     screen({

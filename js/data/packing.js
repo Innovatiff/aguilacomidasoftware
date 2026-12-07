@@ -29,6 +29,7 @@ import {
 } from '../lib/packing.js';
 import { today } from '../lib/dates.js';
 import { t } from '../lib/i18n.js';
+import { syncCourier } from './delivery.js';
 
 const packingRef = () => doc(db, 'config', 'packing');
 const packersRef = () => collection(db, 'packers');
@@ -146,12 +147,37 @@ export async function savePacker({
     updatedByName: author?.name || '',
     ...(id ? {} : { createdAt: serverTimestamp() }),
   }, { merge: true });
+  if (id) await republish(ref);
   return {
     id: ref.id, name: clean, pin: number, active: !!active, can: permissions, lineId: String(lineId || ''),
   };
 }
 
-export const removePacker = (id) => deleteDoc(doc(db, 'packers', id));
+/**
+ * Somebody who also delivers is known to the delivery phones by a scramble of
+ * their PIN (`couriers`, see js/data/delivery.js). A change here — a new PIN,
+ * a new name, made inactive — has to reach that entry, or the old number would
+ * go on opening Entregas.
+ *
+ * Never in the way of the save itself: for a user who does not deliver there
+ * is nothing to do, and a refusal (the delivery rules not published yet) must
+ * not stop the kitchen from changing its own users.
+ */
+async function republish(ref) {
+  try {
+    const stored = docData(await getDoc(ref));
+    if (stored?.delivery?.enabled || stored?.delivery?.code) await syncCourier(stored);
+  } catch { /* the kitchen's user is saved; Entregas → Repartidores puts the rest right */ }
+}
+
+/** Removes a user — and, if they delivered, their entry on the phones' list. */
+export async function removePacker(id) {
+  const ref = doc(db, 'packers', id);
+  let code = '';
+  try { code = String(docData(await getDoc(ref))?.delivery?.code || ''); } catch { /* removed all the same */ }
+  await deleteDoc(ref);
+  if (code) deleteDoc(doc(db, 'couriers', code)).catch(() => {});
+}
 
 /* --- The morning's record ---------------------------------------------------- */
 

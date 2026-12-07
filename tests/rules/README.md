@@ -19,7 +19,7 @@ distinto de cero si alguna regla no se comporta como debe.
 
 ## Qué cubren
 
-81 comprobaciones, cada una escrita como «esto debe permitirse» o «esto debe
+233 comprobaciones, cada una escrita como «esto debe permitirse» o «esto debe
 negarse»:
 
 - **Anónimos** no leen nada.
@@ -44,6 +44,13 @@ negarse»:
 - **Los mensajes son un registro**: no se editan ni se borran, y nadie publica
   a nombre de otro.
 - **Mayúsculas**: un correo en la lista funciona escrito como sea.
+- **Un teléfono de entregas** (`deliveryAccounts`) lee las farmas, las
+  libretas, su ruta y la entrega del día; guarda el punto de una ubicación,
+  agrega una ubicación o una farma nueva, escribe la ruta y marca paradas. No
+  renombra ni borra nada de una farma, no cambia lo que contó la cocina, no
+  lista repartidores ni teléfonos, y no lee clientes, facturas, recibos,
+  mensajes, movimientos, el equipo ni los usuarios de la cocina con sus PIN.
+  Un cliente y una cuenta cualquiera tampoco alcanzan nada de Entregas.
 
 ## Notas
 

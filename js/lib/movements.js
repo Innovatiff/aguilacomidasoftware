@@ -37,6 +37,7 @@ export const KINDS = [
   { key: 'mensaje', label: 'Mensajes', icon: 'chat' },
   { key: 'programado', label: 'Programador', icon: 'clock' },
   { key: 'farma', label: 'Farmas y precios', icon: 'farm' },
+  { key: 'entrega', label: 'Entregas', icon: 'truck' },
 ];
 export const kindOf = (key) => KINDS.find((one) => one.key === key) || KINDS[6];
 
@@ -324,6 +325,11 @@ const EN_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday
 // Every line the panel writes to `movements` is made of these.
 const PHRASES = [
   // Whole openings first, before the words inside them are taken one by one.
+  ['Entregas: ubicación guardada', 'Deliveries: location saved'],
+  ['Entregas: ubicación corregida', 'Deliveries: location corrected'],
+  ['Entregas: ubicación borrada', 'Deliveries: location deleted'],
+  ['Entregas: ubicación nueva', 'Deliveries: new location'],
+  ['Entregas: farma nueva', 'Deliveries: new farm'],
   ['Revisión de estado: se deshizo lo anotado sobre antes del', 'Status review: undid what was recorded about before'],
   ['Revisión de estado: antes del', 'Status review: before'],
   ['estaba activo', 'they were active'],
