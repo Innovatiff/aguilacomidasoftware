@@ -19,7 +19,7 @@ distinto de cero si alguna regla no se comporta como debe.
 
 ## Qué cubren
 
-233 comprobaciones, cada una escrita como «esto debe permitirse» o «esto debe
+265 comprobaciones, cada una escrita como «esto debe permitirse» o «esto debe
 negarse»:
 
 - **Anónimos** no leen nada.
@@ -51,6 +51,14 @@ negarse»:
   lista repartidores ni teléfonos, y no lee clientes, facturas, recibos,
   mensajes, movimientos, el equipo ni los usuarios de la cocina con sus PIN.
   Un cliente y una cuenta cualquiera tampoco alcanzan nada de Entregas.
+- **Las notas y los caminos** (`placeNotes`, `roadLegs`): un teléfono de
+  entregas escribe, cambia y borra la nota rápida de una parada —sólo texto,
+  de hasta 500 letras, y guardada con el nombre de esa parada— y apunta el
+  camino que manejó entre dos lugares; no puede cambiar la nota de la oficina
+  que viaja con la entrega del día, ni borrar un camino, ni colar campos
+  propios. La oficina lee y corrige las dos cosas. Un cliente no lee la nota
+  que los repartidores escribieron sobre su propia casa; una cuenta
+  cualquiera, un anónimo y un teléfono dado de baja no alcanzan nada de esto.
 
 ## Notas
 

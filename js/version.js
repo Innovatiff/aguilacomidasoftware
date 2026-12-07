@@ -14,7 +14,7 @@
 import { formatDayShort } from './lib/dates.js';
 import { t } from './lib/i18n.js';
 
-export const VERSION = { n: 87, day: '2026-12-07', what: t('Entregas: la app de los repartidores, con rutas por coordenadas') };
+export const VERSION = { n: 88, day: '2026-12-07', what: t('Entregar con mapa: la siguiente parada, qué se deja, notas y confirmar') };
 
 /** "Versión 75" — for the corners with room for a word and a number. */
 export const versionShort = () => t('Versión {n}', { n: VERSION.n });

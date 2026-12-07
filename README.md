@@ -1445,22 +1445,21 @@ arrastrar cada parada a mano, y volver al orden en que se recorrió.
 
 - Hasta 13 paradas el resultado es el mejor posible, exacto; con más, uno muy
   cercano.
-- Las distancias se piden **por carretera** a un servicio público de rutas
-  (OSRM, de OpenStreetMap). Sólo se le mandan coordenadas, nunca nombres. Si
-  no contesta, se calcula en línea recta y la pantalla lo dice («estimado»).
+- Las distancias son **en línea recta, estimadas** (alargadas un poco por la
+  cuadrícula de los caminos), y la pantalla lo dice. En la versión 87 se
+  pedían por carretera a un servidor público de rutas (OSRM); ese servidor es
+  sólo para uso no comercial, así que desde la versión 88 ya no se le pide
+  nada: ninguna coordenada sale del teléfono hacia un servicio de rutas.
 
 #### Entregar (todos los días)
 
 El repartidor abre la app, escribe **su PIN** y ve **su libreta y ninguna
-otra**. En **Entregar**:
-
-- La **siguiente parada** con lo que lleva —bolsas, personas, comidas—, tal
-  como lo contó la cocina esa mañana.
-- **Ir** abre el mapa del teléfono directo al punto guardado.
-- **Entregado** la marca con la hora (y dónde estaba el teléfono). Se puede
-  deshacer.
-- Una parada **sin punto** lo dice, y quien llegue lo guarda ahí mismo.
-- Las ubicaciones donde hoy no come nadie se apartan: no son parada.
+otra**. **Entregar** es un mapa con la parada en turno debajo (ver *Versión
+88*): la siguiente parada con lo que lleva —bolsas, personas, comidas—, tal
+como lo contó la cocina esa mañana, y un botón grande, **Confirmar entrega**,
+que la marca con la hora y dónde estaba el teléfono y pasa sola a la que
+sigue. Una parada **sin punto** lo dice, y quien llegue lo guarda ahí mismo.
+Las ubicaciones donde hoy no come nadie no son parada.
 
 Lo que lleva cada parada lo publica sola cualquier computadora del equipo que
 esté abierta (el panel o la cocina), con la misma cuenta que usa el empaque.
@@ -1483,6 +1482,8 @@ La separación está en la base de datos (`firestore.rules`), no en los botones:
 | Guardar el punto de una ubicación | Cambiar el nombre, el teléfono o los días de una farma |
 | Agregar una ubicación, o una farma nueva con su nombre | Borrar o renombrar ubicaciones |
 | Marcar paradas y guardar la ruta | Cambiar lo que contó la cocina |
+| Leer la **nota de la oficina** de quien come hoy en cada parada (su nombre y la nota, nada más de su ficha) | Cambiar esa nota, o leer la de alguien que hoy no come |
+| Escribir y leer las **notas rápidas** de cada parada, y el camino que recorrió | Borrar un camino ya aprendido |
 | | Abrir el panel o la cocina: su cuenta ve «Sin acceso» |
 
 Quitar un teléfono de la lista lo corta en cuanto tiene señal.
@@ -1492,6 +1493,106 @@ nombre queda lo que se hace; es una identificación entre gente del equipo, no
 una contraseña (la barrera real es la de arriba, entre cualquier teléfono de
 entregas y la oficina). Y en **iPhone** la app instalada no comparte sesión
 con Safari: primero se instala y luego se escribe el código dentro de ella.
+
+### Versión 88: Entregar con mapa, notas rápidas y la nota de la oficina
+
+**Entregar** ahora es un mapa, con la parada en turno debajo. *Ver la ruta* y
+*Armar la ruta* no cambian.
+
+```
+┌──────────────────────────┐
+│   mapa: las calles, las  │   la camioneta (punto azul), las paradas de hoy
+│   paradas numeradas, el  │   con su número, la que sigue en naranja, las
+│   camino y la camioneta  │   entregadas en verde, la cocina (C)
+├──────────────────────────┤
+│ SIGUIENTE PARADA · 2 de 8        1.2 km · 3 min
+│ Mucci Farms
+│ Casa 2
+│ [2 bolsas] 6 personas · 7 comidas
+│ Nota de la oficina …             (con candado: no se cambia desde el teléfono)
+│ Nota rápida …                    (la escriben los repartidores)
+│ [      ✓ Confirmar entrega      ]   ← el botón grande
+│ [ Nota rápida ]  [ Google Maps ]
+└──────────────────────────┘
+```
+
+- **Confirmar entrega** anota la parada (hora, quién, dónde estaba el
+  teléfono) y **pasa sola a la siguiente**; el mapa se mueve a mostrarla.
+  Arriba queda unos segundos «Entregado: … · Deshacer».
+- **Al llegar** al punto guardado dice **Llegaste**.
+- **Sin querer:** el botón descansa un segundo después de confirmar (un doble
+  toque no confirma la siguiente), y si se confirma a más de 400 m de la
+  parada pregunta primero.
+- **La salida se anota sola**: cuando el teléfono del repartidor se aleja de
+  la cocina, queda la hora de salida; no hay botón de «empezar».
+- **Todo lo demás** está en el botón de arriba a la derecha (**Todas las
+  paradas**): la lista completa, ir a una parada fuera de orden, deshacer,
+  guardar o corregir una ubicación, agregar una farma o ubicación nueva,
+  terminar con paradas pendientes. Tocar un número en el mapa abre esa parada.
+- **Google Maps** abre el mapa del teléfono hacia esa parada, con voz.
+- La pantalla **se queda encendida** mientras el mapa está abierto (donde el
+  teléfono lo permite).
+
+#### El camino en el mapa: el que recorrió la camioneta
+
+Ningún mapa conoce el camino que rodea el segundo invernadero. La camioneta
+sí, al día siguiente de haberlo recorrido. Mientras se entrega, el teléfono
+guarda el rastro de por dónde vino desde la parada anterior; al confirmar la
+siguiente, ese rastro **es** el camino entre las dos, y queda guardado para
+todos los teléfonos y todas las mañanas (`roadLegs`).
+
+- **La primera vez** que se recorre un tramo, el mapa muestra una guía recta
+  punteada hacia la parada y la distancia dice «≈» (estimada).
+- **Desde la segunda**, el tramo sale con su línea continua, con la distancia
+  y los minutos que faltan por ese camino. Sirve en los dos sentidos.
+- Sólo se guarda un rastro confiable: que empiece y termine donde debe, sin
+  huecos y de un largo razonable. Con la app en segundo plano (otra app en
+  la pantalla, el teléfono bloqueado) no hay lecturas y ese tramo se aprende
+  otro día. Si alguien encuentra un camino claramente más corto, reemplaza
+  al anterior. Si se corrige el punto de una parada, su camino se vuelve a
+  aprender.
+- No se le pide nada a ningún servicio de rutas: la línea es por donde pasó
+  la camioneta, y se queda en la base de datos de la cocina.
+
+#### El mapa de calles
+
+Las calles son las de **OpenStreetMap** (sus «teselas»), sin cuenta ni clave.
+Sus condiciones permiten un uso pequeño como éste y se cumplen: el crédito
+«© OpenStreetMap» está siempre visible, cada cuadro de mapa que ya se vio se
+guarda en el teléfono en vez de pedirse otra vez (por eso la ruta de todos
+los días se ve también donde no hay señal), y nunca se descarga mapa por
+adelantado. No prometen disponibilidad: si un día no contestan, se ven los
+puntos, los caminos aprendidos y la camioneta sobre fondo gris, y se entrega
+igual. El programa del mapa (Leaflet) está dentro del repositorio
+(`js/vendor/leaflet`), no se carga de otro sitio.
+
+No hay vista de satélite ni indicaciones giro a giro propias: las dos piden
+una cuenta con un proveedor de mapas, y esa decisión es de la cocina.
+
+#### Las dos notas de una parada
+
+- **Nota rápida** (amarilla): la escriben los repartidores para ellos mismos
+  —«portón azul, tocar el claxon»—. Una por parada, la ve cualquier teléfono
+  de entregas y también la oficina (Entregas → Rutas → la parada), que
+  puede escribirla o cambiarla. Dice quién la escribió.
+- **Nota de la oficina** (gris, con candado): son las **Notas** de la ficha
+  del cliente, y su nota del día si es de hoy. Si alguien pasa a la tienda a
+  dejar una instrucción, se escribe en su ficha como siempre y aparece en la
+  parada donde come, con su nombre. **Desde el teléfono no se puede
+  cambiar**: lo impide la base de datos, no sólo la pantalla.
+
+  El teléfono no lee fichas de clientes. La nota viaja con el conteo del día
+  (`deliveryDays.notes`), que publica sola cualquier computadora del equipo
+  abierta: sólo de quien come hoy, sólo si tiene nota, y de cada quien sólo
+  el nombre y la nota. Lo que alguien **no puede comer** no viaja nunca.
+
+#### Para que funcione
+
+**Hay que publicar las reglas otra vez** (paso 13): las notas rápidas y los
+caminos aprendidos son colecciones nuevas. En el panel, **Entregas** lo
+avisa con el botón **Copiar las reglas**. Sin publicarlas, el mapa, las
+rutas, las entregas y la nota de la oficina funcionan igual; sólo no se
+guardan las notas rápidas ni los caminos (el mapa se queda en guías rectas).
 
 ### Español · English
 
@@ -1579,10 +1680,11 @@ Las reglas se publican desde la consola, sin instalar nada:
 2. Pega el contenido de `firestore.rules` y **Publicar**.
 
 **Cuándo volver a pegarlas.** Cada vez que cambia `firestore.rules`. La última
-vez fue para **Entregas** (versión 87): los teléfonos de reparto, las rutas y
-las entregas del día. El panel lo detecta solo: en **Entregas** sale el aviso
-con el botón **Copiar las reglas**, y mientras no se publiquen nada de lo
-anterior deja de funcionar. Antes fue para **Movimientos** (`movements`) y
+vez fue para **la versión 88**: las notas rápidas de los repartidores y los
+caminos que aprende el mapa. La anterior, para **Entregas** (versión 87): los
+teléfonos de reparto, las rutas y las entregas del día. El panel lo detecta
+solo: en **Entregas** sale el aviso con el botón **Copiar las reglas**, y
+mientras no se publiquen nada de lo anterior deja de funcionar. Antes fue para **Movimientos** (`movements`) y
 para **el Programador** (`scheduled`).
 
 **Los índices.** Hacen falta dos, y no se pegan: se crean con un clic. La
@@ -1920,9 +2022,19 @@ routes/base                      -- kitchen: el punto de donde salen
 routeRuns/{id}                   -- un recorrido, parada por parada
   lineId, lineName, day, by, startedAt, finishedAt, kitchen, points [...]
 
+placeNotes/{farmId:locationId}   -- la nota rápida de los repartidores, por parada
+  key, farmId, locationId, text, at, by
+
+roadLegs/{desde>hasta}           -- el camino entre dos lugares, como se recorrió
+  from, to                       -- 'kitchen' o la clave de la parada
+  line                           -- el trazo, comprimido (polyline, 5 decimales)
+  m, s, at, by, day
+
 deliveryDays/{día}_{lineId}      -- la entrega de una libreta en un día
   load { parada: { people, plates, bags } }, totals, loadAt, loadBy
                                  -- lo que contó la cocina (la escribe el panel)
+  notes { parada: [{ name, text, today }] }
+                                 -- la nota de la oficina de quien come ahí hoy
   courier { name, packerId }, startedAt, finishedAt
   done { parada: { at, by, lat, lng, acc } }   -- lo que hizo el teléfono
 
@@ -1993,7 +2105,7 @@ npm install      # sólo la primera vez
 npm test
 ```
 
-233 pruebas cubren lo que cada quien puede y no puede hacer: que un cliente no
+265 pruebas cubren lo que cada quien puede y no puede hacer: que un cliente no
 alcance a otro —ni siquiera al de su misma ubicación—, que no pueda tocar sus
 facturas, la lista de precios ni las condiciones de su rancho, que nadie se
 agregue solo a `staff` ni reapunte su correo, que un recibo no se pueda editar
@@ -2004,11 +2116,12 @@ un teléfono de entregas no lea ni escriba nada de la oficina. Ver
 ### Las otras pruebas
 
 ```sh
-node --test tests/unit/*.test.mjs        # la aritmética de las rutas, el PIN, la lista del service worker
+node --test tests/unit/*.test.mjs        # la aritmética de las rutas, el camino aprendido, el PIN, la lista del service worker
 tests/e2e/run.sh entregas.e2e.mjs        # la app de entregas, de punta a punta
 tests/e2e/run.sh panel.e2e.mjs           # Entregas desde el panel
 tests/e2e/run.sh oldrules.e2e.mjs        # con las reglas anteriores todavía publicadas
 tests/e2e/run.sh english.e2e.mjs         # lo mismo en inglés: nada se queda en español
+tests/e2e/run.sh worker.e2e.mjs          # sin señal: lo que el teléfono guarda, y el cambio de una versión a la otra
 ```
 
 Las de `tests/e2e` abren las páginas reales en un navegador (Playwright), con
@@ -2017,6 +2130,15 @@ Firestore y Authentication. El proyecto es ficticio (`demo-aguila`) y toda
 dirección que no sea esta máquina se bloquea: una prueba no puede tocar los
 datos de nadie. Necesitan `npm install` en `tests/rules` (de ahí salen los
 emuladores y el SDK) y Playwright con Chromium.
+
+Todas corren con el service worker apagado —así ven los archivos como están
+en el disco, nunca una copia guardada— menos `worker.e2e.mjs`, que trata
+justo de él: abre la app de entregas como un teléfono de verdad, comprueba
+que la primera vez se guarda completa (el mapa incluido), que los cuadros
+del mapa ya vistos salen del teléfono y no se vuelven a pedir, que **sin
+señal** la app abre, dibuja el mapa de esa ruta y confirma una parada que
+llega a la oficina cuando vuelve la señal, y que la versión nueva releva a la
+anterior sin dejar nada de ella.
 
 ---
 

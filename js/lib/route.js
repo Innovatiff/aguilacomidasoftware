@@ -29,6 +29,7 @@
 import {
   orderedPlaces, allPlaces, packingSequence, bagsOf, placeKey,
 } from './packing.js';
+import { today as todayKey } from './dates.js';
 
 /* --- The point of a place --------------------------------------------------- */
 
@@ -157,16 +158,28 @@ export function pointCount(stops) {
  *
  * @param {object}   input  as `packingSequence` takes it: the libreta, both
  *   libretas, the farms, the people being served, and the day
+ * And, with the count, **what the office wrote down for the people of each
+ * stop** — the «Notas» of a client's file, and their note for today when
+ * there is one. A driver's phone cannot read anybody's file, so the notes
+ * that concern a door travel with that door's count: only for people who eat
+ * there today, only the ones that have a note, and of each only the name and
+ * the words. What somebody cannot eat is never among them — that stays in the
+ * kitchen.
+ *
  * @returns {{ load: Object<string, {people:number, plates:number, bags:number}>,
- *   totals: {stops:number, people:number, plates:number, bags:number} }}
- *   `load` is keyed like a stop (`placeKey`); a location nobody eats at today
- *   is simply not in it
+ *   totals: {stops:number, people:number, plates:number, bags:number},
+ *   notes: Object<string, {name:string, text?:string, today?:string}[]> }}
+ *   `load` and `notes` are keyed like a stop (`placeKey`); a location nobody
+ *   eats at today is simply not in them
  */
 export function stopLoads(input) {
   const sequence = packingSequence(input);
+  const day = input?.day || todayKey();
   const load = {};
+  const notes = {};
+  const keyOf = (farm, place) => placeKey(farm.id, place?.id || '');
   const at = (farm, place) => {
-    const key = placeKey(farm.id, place?.id || '');
+    const key = keyOf(farm, place);
     if (!load[key]) load[key] = { people: 0, plates: 0, bags: 0 };
     return load[key];
   };
@@ -176,6 +189,8 @@ export function stopLoads(input) {
       const row = at(slide.farm, slide.place);
       row.people += 1;
       row.plates += Number(slide.plates) || 0;
+      const note = officeNote(slide.client, day);
+      if (note) (notes[keyOf(slide.farm, slide.place)] ||= []).push(note);
     } else if (slide.kind === 'farm') {
       for (const bag of bagsOf(sequence.slides, index)) {
         at(bag.farm, bag.place).bags += 1;
@@ -186,8 +201,33 @@ export function stopLoads(input) {
   return {
     load,
     totals: { stops: Object.keys(load).length, people: sequence.people, plates: sequence.plates, bags },
+    notes,
   };
 }
+
+/** The longest a note travels at: a note is a line or two, not a letter. */
+export const NOTE_MAX = 500;
+
+const tidyNote = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, NOTE_MAX);
+
+/**
+ * What the office wrote for one person, as a driver is shown it: their name,
+ * the note in their file (`text`) and the note for this very day (`today`).
+ * Null when they have neither.
+ */
+export function officeNote(client, day) {
+  const text = tidyNote(client?.notes);
+  const today = client?.notaDelDiaOn === day ? tidyNote(client?.notaDelDia) : '';
+  if (!text && !today) return null;
+  return { name: String(client?.name || '').trim(), ...(text ? { text } : {}), ...(today ? { today } : {}) };
+}
+
+const noteList = (notes) => JSON.stringify(Object.keys(notes || {}).sort()
+  .map((key) => [key, (notes[key] || []).map((one) => [one.name || '', one.text || '', one.today || ''])])
+  .filter(([, list]) => list.length));
+
+/** Whether two sets of office notes say the same thing, stop for stop. */
+export const sameNotes = (a, b) => noteList(a) === noteList(b);
 
 /** Whether two counts of the morning say the same thing, stop for stop. */
 export function sameLoad(a, b) {
@@ -221,10 +261,14 @@ export function sameLoad(a, b) {
 export function dayView({ stops = [], day = null, farms = [] }) {
   const load = day?.load && typeof day.load === 'object' ? day.load : null;
   const done = day?.done && typeof day.done === 'object' ? day.done : {};
+  const notes = day?.notes && typeof day.notes === 'object' ? day.notes : {};
+  const office = (key) => (Array.isArray(notes[key]) ? notes[key] : []);
   const out = stops.map((stop) => ({
     ...stop,
     load: load ? (load[stop.key] || null) : undefined,
     done: done[stop.key] || null,
+    // What the office wrote for the people of this door (see `stopLoads`).
+    office: office(stop.key),
   }));
   if (load) {
     const known = new Set(out.map((stop) => stop.key));
@@ -237,7 +281,7 @@ export function dayView({ stops = [], day = null, farms = [] }) {
       const place = (farm.locations || []).find((one) => one.id === placeId) || { id: placeId, name: '' };
       out.push({
         key, farm, place, point: pointOf(farm, placeId), extra: false, isNew: false,
-        load: load[key], done: done[key] || null,
+        load: load[key], done: done[key] || null, office: office(key),
       });
     }
   }
@@ -585,3 +629,289 @@ export const directionsUrl = (point) => (isPoint(point)
 export const pinUrl = (point) => (isPoint(point)
   ? `https://www.google.com/maps/search/?api=1&query=${coord(point)}`
   : '');
+
+/* --- The line of a route along the road ------------------------------------------ */
+
+/**
+ * A line as routing services send it — Google's "encoded polyline" — turned
+ * back into points: `[[lat, lng], …]`.
+ *
+ * @param {string} text
+ * @param {number} [precision]  decimals it was encoded with (OSRM: 5, or 6 when asked)
+ */
+export function decodePolyline(text, precision = 6) {
+  const coded = String(text || '');
+  const factor = 10 ** precision;
+  const out = [];
+  let at = 0;
+  let lat = 0;
+  let lng = 0;
+  /** The next number, or null when the text ends in the middle of one. */
+  const next = () => {
+    let shift = 0;
+    let result = 0;
+    let byte;
+    do {
+      if (at >= coded.length) return null;
+      byte = coded.charCodeAt(at) - 63;
+      at += 1;
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+    } while (byte >= 0x20);
+    return (result & 1) ? ~(result >> 1) : (result >> 1);
+  };
+  while (at < coded.length) {
+    const dLat = next();
+    const dLng = dLat === null ? null : next();
+    // A line cut short: the points that were whole are kept, the half one is not.
+    if (dLat === null || dLng === null) break;
+    lat += dLat;
+    lng += dLng;
+    out.push([lat / factor, lng / factor]);
+  }
+  return out;
+}
+
+/**
+ * The other way round: points to the short text they are kept as. Five
+ * decimals is about a metre, and half the size of six.
+ */
+export function encodePolyline(path, precision = 5) {
+  const factor = 10 ** precision;
+  const piece = (value) => {
+    let rest = value < 0 ? ~(value << 1) : (value << 1);
+    let text = '';
+    while (rest >= 0x20) {
+      text += String.fromCharCode((0x20 | (rest & 0x1f)) + 63);
+      rest >>= 5;
+    }
+    return text + String.fromCharCode(rest + 63);
+  };
+  let text = '';
+  let lat = 0;
+  let lng = 0;
+  for (const point of path || []) {
+    const nextLat = Math.round(point[0] * factor);
+    const nextLng = Math.round(point[1] * factor);
+    text += piece(nextLat - lat) + piece(nextLng - lng);
+    lat = nextLat;
+    lng = nextLng;
+  }
+  return text;
+}
+
+const pair = (point) => ({ lat: point[0], lng: point[1] });
+
+/** How long a line is, in metres. */
+export function pathLength(path) {
+  let total = 0;
+  for (let i = 0; i < (path || []).length - 1; i += 1) total += straight(pair(path[i]), pair(path[i + 1]));
+  return total;
+}
+
+/**
+ * Where somebody is along a line: how far off it, how much of it is behind
+ * them and how much is left.
+ *
+ * Measured on a flat sheet laid at the person's own position, which over the
+ * few kilometres between two farms is right to well under a metre.
+ *
+ * @param {number[][]} path   `[[lat, lng], …]`
+ * @param {{lat:number,lng:number}} point
+ * @returns {null | { off: number, done: number, left: number, total: number }} metres
+ */
+export function alongPath(path, point) {
+  if (!Array.isArray(path) || path.length < 2 || !isPoint(point)) return null;
+  const east = Math.cos(rad(point.lat)) * 111320;
+  const north = 110540;
+  const x = (lng) => (lng - point.lng) * east;
+  const y = (lat) => (lat - point.lat) * north;
+
+  let best = { off: Infinity, segment: 0, part: 0 };
+  for (let i = 0; i < path.length - 1; i += 1) {
+    const ax = x(path[i][1]); const ay = y(path[i][0]);
+    const dx = x(path[i + 1][1]) - ax; const dy = y(path[i + 1][0]) - ay;
+    const size = dx * dx + dy * dy;
+    const part = size ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / size)) : 0;
+    const off = Math.hypot(ax + part * dx, ay + part * dy);
+    if (off < best.off) best = { off, segment: i, part };
+  }
+
+  let done = 0;
+  let total = 0;
+  for (let i = 0; i < path.length - 1; i += 1) {
+    const length = straight(pair(path[i]), pair(path[i + 1]));
+    if (i < best.segment) done += length;
+    else if (i === best.segment) done += length * best.part;
+    total += length;
+  }
+  return { off: best.off, done, left: Math.max(0, total - done), total };
+}
+
+/* --- The road, learned by driving it ------------------------------------------------ */
+
+/** The name the road from one place to the next is kept under: the two places' own names. */
+export const legId = (fromKey, toKey) => `${fromKey}>${toKey}`;
+
+/**
+ * A trail with the points that say nothing taken out (Douglas–Peucker): what
+ * is left is within `tolerance` metres of every point that went.
+ *
+ * @param {number[][]} path  `[[lat, lng], …]`
+ */
+export function simplifyPath(path, tolerance = 5) {
+  if (!Array.isArray(path) || path.length <= 2) return [...(path || [])];
+  const lat0 = path[0][0];
+  const east = Math.cos(rad(lat0)) * 111320;
+  const xy = path.map((point) => [(point[1] - path[0][1]) * east, (point[0] - lat0) * 110540]);
+  const keep = new Uint8Array(path.length);
+  keep[0] = 1;
+  keep[path.length - 1] = 1;
+  const stack = [[0, path.length - 1]];
+  while (stack.length) {
+    const [first, last] = stack.pop();
+    const [ax, ay] = xy[first];
+    const dx = xy[last][0] - ax;
+    const dy = xy[last][1] - ay;
+    const size = dx * dx + dy * dy;
+    let far = 0;
+    let at = -1;
+    for (let i = first + 1; i < last; i += 1) {
+      const px = xy[i][0] - ax;
+      const py = xy[i][1] - ay;
+      const part = size ? Math.max(0, Math.min(1, (px * dx + py * dy) / size)) : 0;
+      const off = Math.hypot(px - part * dx, py - part * dy);
+      if (off > far) { far = off; at = i; }
+    }
+    if (at !== -1 && far > tolerance) {
+      keep[at] = 1;
+      stack.push([first, at], [at, last]);
+    }
+  }
+  return path.filter((unused, i) => keep[i]);
+}
+
+/** How close to a place a trail has to begin and end to be the road between two places. */
+export const LEG_NEAR = 150;
+
+/**
+ * The road between two places, out of the readings taken while driving it —
+ * or null when they do not make one.
+ *
+ * A trail is only kept as a road when it can be trusted: it starts where the
+ * van left and ends where it arrived, it has no hole in it (a phone that was
+ * in a pocket, or showing another app, for half the way), and it is neither
+ * shorter than the straight line nor absurdly longer — a trail that wanders
+ * through town for lunch is not the way to Casa 3.
+ *
+ * @param {{lat:number,lng:number,at:number}[]} trail  in the order they were taken
+ * @param {{lat:number,lng:number}} from
+ * @param {{lat:number,lng:number}} to
+ * @returns {null | { path: number[][], m: number, s: number }}
+ */
+export function trailLeg(trail, from, to) {
+  if (!Array.isArray(trail) || trail.length < 2 || !isPoint(from) || !isPoint(to)) return null;
+  const direct = straight(from, to);
+  // Two doors a few steps apart need no road drawn between them.
+  if (direct < 60) return null;
+  // The road ends where the van got to the door. What comes after — carrying
+  // the bags in, a word with whoever is there, before the stop is confirmed —
+  // is not road, and its minutes are not driving time.
+  const arrival = trail.findIndex((point) => straight(point, to) <= 40);
+  if (arrival > 0) trail = trail.slice(0, arrival + 1);
+  const first = trail[0];
+  const last = trail[trail.length - 1];
+  if (trail.length < 2 || straight(first, from) > LEG_NEAR || straight(last, to) > LEG_NEAR) return null;
+
+  for (let i = 1; i < trail.length; i += 1) {
+    // A hole: the readings stopped and picked up somewhere else.
+    if (straight(trail[i - 1], trail[i]) > 400) return null;
+  }
+  // From the one place's own point to the other's: the first reading is taken
+  // a few metres after pulling out and the last a few before the door, and a
+  // road drawn on the map should reach the pins it joins.
+  const whole = [[from.lat, from.lng]];
+  for (const point of [...trail.map((one) => [one.lat, one.lng]), [to.lat, to.lng]]) {
+    const last = whole[whole.length - 1];
+    if (last[0] !== point[0] || last[1] !== point[1]) whole.push(point);
+  }
+  const m = pathLength(whole);
+  if (m < direct * 0.85 || m > Math.max(direct * 5, direct + 2500)) return null;
+
+  let path = simplifyPath(whole, 5);
+  if (path.length > 1200) path = simplifyPath(whole, 12);
+  if (path.length > 1200) return null;
+  return {
+    path,
+    m: Math.round(m),
+    s: Math.max(0, Math.round(((Number(last.at) || 0) - (Number(first.at) || 0)) / 1000)),
+  };
+}
+
+/**
+ * A road that was learned, checked against where its two ends are *now*: a
+ * stop whose point was corrected to the other side of the farm no longer has
+ * the road that led to the old one.
+ *
+ * @param {object} stored  `{ line, m, s }` — `line` as `encodePolyline(path, 5)`
+ * @returns {null | { path: number[][], m: number, s: number }}
+ */
+export function checkedLeg(stored, from, to) {
+  if (!stored?.line || !isPoint(from) || !isPoint(to)) return null;
+  const path = decodePolyline(stored.line, 5);
+  if (path.length < 2) return null;
+  if (straight(pair(path[0]), from) > LEG_NEAR * 1.5 || straight(pair(path[path.length - 1]), to) > LEG_NEAR * 1.5) return null;
+  return { path, m: Number(stored.m) || Math.round(pathLength(path)), s: Number(stored.s) || 0 };
+}
+
+/**
+ * What is known of a drive: for each pair of consecutive places, the road
+ * somebody already drove between them — in that direction or, failing that,
+ * the other way round, which out here is the same road.
+ *
+ * @param {{ key: string, point: object }[]} chain   from `driveChain`
+ * @param {Object<string, object>} learned           `legId` → `{ line, m, s }`
+ * @returns {{ legs: (null | { from: string, to: string, m: number, s: number, path: number[][] })[],
+ *   complete: boolean }}
+ */
+export function knownLegs(chain, learned = {}) {
+  const legs = [];
+  for (let i = 0; i < (chain || []).length - 1; i += 1) {
+    const from = chain[i];
+    const to = chain[i + 1];
+    let found = checkedLeg(learned[legId(from.key, to.key)], from.point, to.point);
+    if (!found) {
+      const back = checkedLeg(learned[legId(to.key, from.key)], to.point, from.point);
+      if (back) found = { ...back, path: [...back.path].reverse() };
+    }
+    legs.push(found ? { from: from.key, to: to.key, ...found } : null);
+  }
+  return { legs, complete: legs.length > 0 && legs.every(Boolean) };
+}
+
+/**
+ * Today's drive as a chain of places: the kitchen, each stop that has a point
+ * in the order it is driven, and the kitchen again when the van comes back.
+ *
+ * @param {object[]} stops    the stops being driven today, in order
+ * @param {object}   [kitchen]
+ * @param {boolean}  [roundTrip]
+ * @returns {{ key: string, point: object }[]} `key` is the stop's, or 'kitchen'
+ */
+export function driveChain(stops, kitchen = null, roundTrip = true) {
+  const home = isPoint(kitchen) ? [{ key: 'kitchen', point: kitchen }] : [];
+  const placed = (stops || []).filter((stop) => stop.point).map((stop) => ({ key: stop.key, point: stop.point }));
+  if (!placed.length) return [];
+  return [...home, ...placed, ...(roundTrip ? home : [])];
+}
+
+/**
+ * How far it is to the next stop, in the words a driver glances at:
+ * "850 m", "1.2 km", "12 km".
+ */
+export function distanceWords(metres) {
+  const m = Math.max(0, Number(metres) || 0);
+  if (m < 950) return `${Math.max(10, Math.round(m / 10) * 10)} m`;
+  const km = m / 1000;
+  return `${km >= 10 ? Math.round(km) : Math.round(km * 10) / 10} km`;
+}

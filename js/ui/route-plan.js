@@ -288,6 +288,8 @@ export function routePlan(props) {
               ]
             : badge(t('Sin ubicación guardada'), 'warn'),
           stop.extra ? badge(t('Agregada en el camino'), 'info') : null,
+          // Only where whoever shows the route says so: the office's screen.
+          stop.hasNote ? badge(t('Con nota'), 'warn', 'note') : null,
           moved ? h('span.rp__moved', moved < 0
             ? t('sube {n}', { n: -moved })
             : t('baja {n}', { n: moved })) : null)),

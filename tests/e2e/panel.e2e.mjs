@@ -11,7 +11,7 @@ import {
   startDatabase, stopDatabase, seed, read, readAll, account, startSite, open, closeBrowser,
   check, same, section, tally, until, sleep, todayKey,
 } from './harness.mjs';
-import { ADMIN, WHERE, baseSeed, fakeRoads } from './seeds.mjs';
+import { ADMIN, WHERE, baseSeed } from './seeds.mjs';
 import { courierCode, phoneLogin, cleanPhoneCode } from '../../js/lib/pin.js';
 
 const SHOTS = process.env.SHOTS || '';
@@ -47,7 +47,7 @@ async function panelIn(app, where = 'Inicio') {
 /* ================================================================================== */
 section('The panel still opens as before');
 
-const panel = await open(site, { path: '/', viewport: { width: 1366, height: 768 }, gps: null, roads: fakeRoads });
+const panel = await open(site, { path: '/', viewport: { width: 1366, height: 768 }, gps: null });
 check('the office signs in', await panelIn(panel));
 let text = await panel.text();
 check('Inicio draws', /Inicio/.test(text) && !/No encontrado/.test(text));
@@ -203,6 +203,22 @@ check('taking it saves the order, signed by the office',
   JSON.stringify(route));
 same('the ride stays on record', route?.recorded?.order, ['fA:a1', 'fB:b1', 'fA:a2', 'fA:a3']);
 
+// The office writes a note for the drivers about a door: the same note the phones show.
+await sleep(700);
+await panel.page.locator('.rp__row', { hasText: 'Casa 1' }).locator('.rp__more').click();
+await panel.sheet().getByRole('button', { name: 'Escribir una nota para los repartidores' }).click();
+await panel.page.locator('.scrim:not(.scrim--closing) .sheet').last().locator('textarea').fill('Portón azul: tocar el claxon');
+await panel.page.locator('.scrim:not(.scrim--closing) .sheet').last().getByRole('button', { name: 'Guardar la nota' }).click();
+const officeNote = await until(async () => read('placeNotes/fA:a1'), { ms: 10000 });
+same('a note the office writes about a stop is kept where the phones read it, signed',
+  [officeNote?.key, officeNote?.text, officeNote?.by], ['fA:a1', 'Portón azul: tocar el claxon', ADMIN.name]);
+check('the route marks the stops that have a note', await until(async () => /Casa 1[^|]*\|[^|]*\|[^|]*\| Con nota/.test(await panel.text())), await panel.text());
+await sleep(600);
+await panel.page.locator('.rp__row', { hasText: 'Casa 1' }).locator('.rp__more').click();
+check('and the stop\'s sheet shows it, with who wrote it',
+  await until(async () => /Nota rápida de los repartidores\s*Portón azul: tocar el claxon\s*Alan Oficina/i.test(await panel.sheet().innerText())), await panel.sheet().innerText());
+await panel.sheet().locator('.sheet__head button').click();
+
 // A point taken in the wrong place is deleted from here.
 await sleep(700);
 await panel.page.locator('.rp__row', { hasText: 'Bloque Norte' }).locator('.rp__more').click();
@@ -257,6 +273,7 @@ check('and the list is empty again', await until(() => panel.says('Todavía no h
 const moves = Object.values(await readAll('movements')).filter((one) => one.kind === 'entrega').map((one) => one.text);
 check('Movimientos has the point that was deleted', moves.includes('Entregas: ubicación borrada — Mucci Farms · Bloque Norte'), JSON.stringify(moves));
 same('no errors on the panel', panel.errors, []);
+same('nothing was asked of any routing server', panel.asked, []);
 
 /* ================================================================================== */
 section('Sizes');

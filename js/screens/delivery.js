@@ -27,7 +27,7 @@ import { icon } from '../lib/icons.js';
 import { screen, lifetime } from '../ui/shell.js';
 import {
   card, button, asyncButton, input, field, sectionLabel, alert, select, skeletonRows,
-  dataErrorCard, emptyState, list, itemRow, badge, switchRow, avatar, defList, defRow,
+  dataErrorCard, emptyState, list, itemRow, badge, switchRow, avatar, defList, defRow, textarea,
 } from '../ui/kit.js';
 import { sheet, confirm, toastOk, toastBad } from '../ui/overlay.js';
 import { go } from '../lib/router.js';
@@ -37,9 +37,10 @@ import { watchPacking, watchPackers, savePacker } from '../data/packing.js';
 import {
   watchPhones, activatePhone, ensurePhoneAccount, removePhone, renamePhone,
   watchRoute, watchBase, watchDay, saveRoute, clearPoint, setPackerDelivery, courierOf,
+  watchPlaceNotes, savePlaceNote,
 } from '../data/delivery.js';
 import {
-  routeStops, pointCount, pinUrl, isPoint, dayView, carrying, sumLoad, straight,
+  routeStops, pointCount, pinUrl, isPoint, dayView, carrying, sumLoad, straight, NOTE_MAX,
 } from '../lib/route.js';
 import { lineOf, ABILITIES, duplicatePins } from '../lib/packing.js';
 import { phoneLogin, showPhoneCode } from '../lib/pin.js';
@@ -126,6 +127,9 @@ function loadWords(load) {
 function liveDelivery(paint) {
   const state = {
     setup: null, base: null, routes: {}, days: {}, day: store.day || today(),
+    // The drivers' quick notes by stop — and whether the database answered for
+    // them at all: its rules can be a version behind the app.
+    notes: {}, notesRefused: false,
     refused: false, failure: null,
   };
   const perLine = new Map();
@@ -154,6 +158,10 @@ function liveDelivery(paint) {
     watchPacking((found) => { state.setup = found; listenLines(); paint(); },
       (error) => { state.failure = error; paint(); }),
     watchBase((base) => { state.base = base; paint(); }, onError),
+    watchPlaceNotes((notes) => { state.notes = notes; state.notesRefused = false; paint(); }, (error) => {
+      if (error?.code === 'permission-denied') state.notesRefused = true;
+      paint();
+    }),
   ];
 
   return {
@@ -180,15 +188,24 @@ const stopsFor = (live, lineId) => routeStops({
 });
 
 /** The card that says the database has not been told about Entregas yet. */
-function rulesCard() {
+/**
+ * @param {object} [how]
+ * @param {boolean} [how.notesOnly]  Entregas itself is published; what is missing is
+ *   what the last update added — the drivers' quick notes
+ */
+function rulesCard({ notesOnly = false } = {}) {
   const rulesUrl = new URL('./firestore.rules', location.href.split('#')[0]).href;
   return card(h('div.stack.stack-3',
     h('div.row', { style: { gap: 'var(--s3)', alignItems: 'flex-start' } },
       h('span.dv-ico.dv-ico--warn', icon('alert')),
       h('div',
-        h('div.w-700', t('Falta un paso: publicar las reglas nuevas en Firebase')),
+        h('div.w-700', notesOnly
+          ? t('Hay reglas nuevas que publicar en Firebase')
+          : t('Falta un paso: publicar las reglas nuevas en Firebase')),
         h('p.t-sm.c-soft', { style: { lineHeight: '1.5', marginTop: '4px' } },
-          t('Entregas guarda sus rutas, sus teléfonos y las entregas del día en la base de datos, y la base de datos todavía no los conoce. Se hace una sola vez:')))),
+          notesOnly
+            ? t('Esta versión trae las notas rápidas de los repartidores y el camino que el mapa aprende de cada recorrido, y la base de datos todavía no los conoce: no se guardan hasta que publiques las reglas. El mapa, las rutas y las entregas siguen funcionando igual. Se hace una sola vez:')
+            : t('Entregas guarda sus rutas, sus teléfonos y las entregas del día en la base de datos, y la base de datos todavía no los conoce. Se hace una sola vez:')))),
     h('ol.dv-steps',
       h('li', t('Toca «Copiar las reglas».')),
       h('li', t('En la consola de Firebase abre Firestore Database → Reglas.')),
@@ -200,7 +217,7 @@ function rulesCard() {
         return answer.text();
       }, { variant: 'primary', said: t('Reglas copiadas: pégalas en Firebase.') }),
       h('a.btn.btn--ghost', { href: rulesUrl, target: '_blank', rel: 'noopener' }, icon('globe'), t('Ver el archivo'))),
-    alert(t('Mientras tanto ya puedes abrir la app con tu cuenta de la oficina y guardar la ubicación de cada parada: los puntos se guardan desde ahora, y el orden de la ruta espera en ese teléfono y sube solo cuando publiques las reglas. Los códigos de teléfono y los PIN de los repartidores no funcionan hasta entonces.'), 'info')),
+    notesOnly ? null : alert(t('Mientras tanto ya puedes abrir la app con tu cuenta de la oficina y guardar la ubicación de cada parada: los puntos se guardan desde ahora, y el orden de la ruta espera en ese teléfono y sube solo cuando publiques las reglas. Los códigos de teléfono y los PIN de los repartidores no funcionan hasta entonces.'), 'info')),
   { className: 'dv-rules' });
 }
 
@@ -266,6 +283,7 @@ export function renderDelivery() {
 
     const lines = live.setup.lines || [];
     return h('div.stack.stack-5',
+      live.notesRefused ? rulesCard({ notesOnly: true }) : null,
       h('div.stack.stack-3', sectionLabel(t('La app')), appCard()),
 
       h('div.stack.stack-3',
@@ -786,7 +804,7 @@ export function renderDeliveryRoute(context) {
   const route = () => live.routes[lineId] || null;
 
   const props = () => ({
-    stops: stopsFor(live, lineId),
+    stops: stopsFor(live, lineId).map((stop) => ({ ...stop, hasNote: !!live.notes[stop.key] })),
     kitchen: live.base?.kitchen || null,
     roundTrip: route()?.roundTrip !== false,
     canEdit: true,
@@ -801,11 +819,56 @@ export function renderDeliveryRoute(context) {
   }
 
   /** One stop: where its point came from, and the two things the office may do to it. */
+  /** The drivers' note about a stop, written from the office: the same note the phones show. */
+  async function noteSheet(stop) {
+    const had = live.notes[stop.key] || null;
+    const box = textarea({
+      value: had?.text || '', rows: 4, maxlength: NOTE_MAX,
+      placeholder: t('Portón azul, tocar el claxon, dejar con el encargado…'),
+    });
+    const write = async (text, close) => {
+      try {
+        await saved(savePlaceNote(stop, text, author()));
+        close(true);
+        toastOk(text.trim() ? t('Nota guardada') : t('Nota borrada'));
+      } catch (error) { toastBad(errorText(error)); }
+    };
+    return sheet({
+      title: t('Nota rápida'),
+      build: (close) => h('div.stack.stack-4',
+        h('p.t-sm.c-soft', { style: { lineHeight: '1.5' } },
+          t('Para {name}. La ven todos los que entregan, en cualquier teléfono.', {
+            name: `${stop.farm.name} · ${stop.place.name || t('Sin ubicación')}`,
+          })),
+        box,
+        had?.at
+          ? h('p.t-xs.c-faint', t('La escribió {by} el {day}.', { by: had.by || t('alguien'), day: formatDayShort(dayOf(had.at)) }))
+          : null,
+        asyncButton(t('Guardar la nota'), {
+          variant: 'primary', size: 'lg', block: true, icon: 'check', onClick: () => write(box.value, close),
+        }),
+        had ? asyncButton(t('Borrar la nota'), { variant: 'ghost', block: true, onClick: () => write('', close) }) : null),
+    });
+  }
+
   function stopSheet(stop) {
     const { point } = stop;
+    const note = live.notes[stop.key] || null;
     return sheet({
       title: `${stop.farm.name} · ${stop.place.name || t('Sin ubicación')}`,
       build: (close) => h('div.stack.stack-4',
+        // What the drivers wrote about this door — and the office may write it too.
+        live.notesRefused ? null : h('div.stack.stack-2',
+          note
+            ? h('div.dv-note',
+                h('div.dv-note__head', icon('note'), t('Nota rápida de los repartidores')),
+                h('div.dv-note__text', note.text),
+                h('div.dv-note__by', [note.by, note.at ? formatDayShort(dayOf(note.at)) : ''].filter(Boolean).join(' · ')))
+            : null,
+          button(note ? t('Cambiar la nota') : t('Escribir una nota para los repartidores'), {
+            variant: 'ghost', block: true, icon: 'note', onClick: () => { close(); noteSheet(stop); },
+          })),
+
         point
           ? h('div.stack.stack-3',
               defList([
@@ -859,7 +922,7 @@ export function renderDeliveryRoute(context) {
   function paintIntro() {
     const recorded = route()?.recorded;
     intro.replaceChildren(
-      live.refused ? rulesCard() : '',
+      live.refused ? rulesCard() : (live.notesRefused ? rulesCard({ notesOnly: true }) : ''),
       recorded?.order?.length
         ? h('div.row.row--between.dv-recorded',
             h('span.t-sm.c-soft', t('Recorrida el {day}{by}.', {

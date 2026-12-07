@@ -1,5 +1,7 @@
 /** Fixtures shared by the end-to-end scripts: a small kitchen with two libretas. */
 
+import { encodePolyline } from '../../js/lib/route.js';
+
 export const ADMIN = { email: 'admin@test.com', password: 'secret123', name: 'Alan Oficina' };
 
 /** Around Leamington, Ontario: each location a few hundred metres to a few kilometres apart. */
@@ -52,14 +54,25 @@ export function baseSeed() {
   };
 }
 
-/** A routing service that answers like the real one, from straight lines made a little longer. */
-export function fakeRoads(coords) {
-  const R = 6371008.8; const rad = (d) => (d * Math.PI) / 180;
-  const far = (a, b) => {
-    const dLat = rad(b.lat - a.lat); const dLng = rad(b.lng - a.lng);
-    const s = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
-    return 2 * R * Math.asin(Math.sqrt(s)) * 1.4;
+/**
+ * The readings of a van driving from one place to another the way roads go
+ * out there: along one side of the block, then the other. `[{ lat, lng }]`,
+ * the two ends included, a reading every hundred metres or so.
+ */
+export function driveBetween(from, to, step = 110) {
+  const corner = { lat: from.lat, lng: to.lng };
+  const out = [];
+  const stretch = (a, b) => {
+    const metres = Math.hypot((b.lat - a.lat) * 110540, (b.lng - a.lng) * 111320 * Math.cos((a.lat * Math.PI) / 180));
+    const n = Math.max(1, Math.round(metres / step));
+    for (let i = out.length ? 1 : 0; i <= n; i += 1) {
+      out.push({ lat: a.lat + (b.lat - a.lat) * (i / n), lng: a.lng + (b.lng - a.lng) * (i / n) });
+    }
   };
-  const distances = coords.map((a) => coords.map((b) => Math.round(far(a, b))));
-  return { code: 'Ok', distances, durations: distances.map((row) => row.map((m) => Math.round(m / 13))) };
+  stretch(from, corner);
+  stretch(corner, to);
+  return out;
 }
+
+/** The same road as short text, the way a learned road is stored. */
+export const roadLine = (from, to) => encodePolyline(driveBetween(from, to).map((one) => [one.lat, one.lng]), 5);

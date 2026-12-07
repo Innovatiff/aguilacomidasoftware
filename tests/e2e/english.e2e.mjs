@@ -11,7 +11,7 @@ import {
   startDatabase, stopDatabase, seed, account, startSite, open, closeBrowser,
   check, same, section, tally, until, sleep, todayKey,
 } from './harness.mjs';
-import { ADMIN, WHERE, baseSeed, fakeRoads } from './seeds.mjs';
+import { ADMIN, WHERE, baseSeed, roadLine } from './seeds.mjs';
 import { phoneLogin, courierCode } from '../../js/lib/pin.js';
 
 const SHOTS = process.env.SHOTS || '';
@@ -30,7 +30,10 @@ docs[`deliveryDays/${DAY}_l1`] = {
   date: DAY, lineId: 'l1', lineName: 'Libreta 1', loadAt: Date.now(), loadBy: 'x',
   load: { 'fA:a1': { people: 2, plates: 3, bags: 1 }, 'fB:b1': { people: 1, plates: 2, bags: 1 }, 'fA:a3': { people: 1, plates: 1, bags: 1 } },
   totals: { stops: 3, people: 4, plates: 6, bags: 3 },
+  notes: { 'fA:a1': [{ name: 'Ana López', text: 'Dejar con el encargado', today: 'Recoge su hermano' }] },
 };
+docs['placeNotes/fB:b1'] = { key: 'fB:b1', farmId: 'fB', locationId: 'b1', text: 'Portón azul', at: Date.now() - 86400000, by: 'Juan Reparte' };
+docs['roadLegs/fA:a1>fB:b1'] = { from: 'fA:a1', to: 'fB:b1', line: roadLine(WHERE['fA:a1'], WHERE['fB:b1']), m: 7160, s: 560, at: Date.now() - 86400000, by: 'Juan Reparte' };
 const CODE = 'K7M2X9QD';
 const login = phoneLogin(CODE);
 docs[`deliveryAccounts/${login.email}`] = { email: login.email, code: CODE, label: 'Van 1', account: 'missing' };
@@ -44,7 +47,7 @@ const site = await startSite();
 /* ================================================================================== */
 section('The delivery app in English');
 
-const phone = await open(site, { path: '/entregas', lang: 'en', roads: fakeRoads, gps: { ...WHERE['fA:a3'], acc: 7 } });
+const phone = await open(site, { path: '/entregas', lang: 'en', gps: { ...WHERE['fA:a3'], acc: 7 } });
 check('the first screen is in English', await until(() => phone.says('Activate this phone'), { ms: 12000 }), await phone.text());
 await shot(phone, 'en-01-door');
 // A wrong code, to see that refusal too.
@@ -65,31 +68,61 @@ await until(async () => (await phone.sheet().innerText()).includes('Switch perso
 await phone.sheet().locator('.sheet__head button').click();
 await sleep(500);
 
-// Deliver.
+// Deliver: the map and the stop in hand.
+const panelText = async () => (await phone.page.locator('.ent-nav__panel').innerText()).replace(/\s*\n\s*/g, ' | ');
 await phone.page.getByRole('button', { name: 'Deliver', exact: true }).click();
-check('the delivery screen', await until(() => phone.says('Next stop'), { ms: 8000 }), await phone.text());
+check('the delivery screen', await until(async () => /next stop \| 1 of 3 \|.*1 \| bag \| 2 \| people \| 3 \| meals.*office note \| Ana López: Dejar con el encargado · Today: Recoge su hermano.*Confirm drop-off \| Quick note \| Google Maps/i.test(await panelText()), { ms: 10000 }), await panelText());
+await sleep(700);
 await shot(phone, 'en-03-deliver');
-await phone.page.getByRole('button', { name: 'Leaving the kitchen: start the delivery' }).click();
-await phone.page.locator('.ent-next').getByRole('button', { name: 'Delivered' }).click();
-await until(() => phone.says('1 of 3 delivered'));
-await phone.page.locator('.ent-stop', { hasText: 'Bloque Norte' }).click();
-await until(async () => (await phone.sheet().innerText()).includes('Save location: I’m here'));
+await phone.page.locator('.ent-nav__panel .ent-onote').click();
+await until(async () => (await phone.sheet().innerText()).includes('It can’t be changed from here'));
+await phone.sheet().locator('.sheet__head button').click();
+await sleep(500);
+// Two kilometres from the first door: it asks.
+await phone.page.locator('.ent-go').click();
+await until(async () => (await phone.sheet().innerText()).includes('Confirm from here?'));
+await phone.sheet().getByRole('button', { name: 'Yes, it was delivered' }).click();
+check('confirmed, with the way to take it back', await until(async () => /1 of 3 delivered \| 2 bags left \| Delivered: Mucci Farms · Casa 1 \| Undo \| next stop \| 2 of 3/i.test(await panelText())), await panelText());
+check('the drivers\' note is on the next stop', /quick note \| Portón azul.*Change the note/i.test(await panelText()), await panelText());
+await phone.page.locator('.ent-nav__more').getByRole('button', { name: 'Change the note' }).click();
+await until(async () => { const words = await phone.sheet().innerText(); return words.includes('Save the note') && words.includes('Delete the note') && words.includes('Written by Juan Reparte on'); });
+await phone.sheet().locator('.sheet__head button').click();
+await sleep(500);
+// At the door of the second one: by the road somebody already drove.
+await phone.moveTo(WHERE['fA:a1'].lat, WHERE['fA:a1'].lng, 6);
+check('the distance by a learned road', await until(async () => /7\.\d km · \d+ min/.test(await panelText())), await panelText());
+await phone.moveTo(WHERE['fB:b1'].lat, WHERE['fB:b1'].lng, 6);
+check('at the door', await until(async () => /You’re here/.test(await panelText())), await panelText());
+// Everything else, behind the button at the top.
+await phone.page.getByRole('button', { name: 'All stops' }).click();
+check('the list of stops', await until(async () => /to deliver[\s\S]*delivered[\s\S]*1 stop has no order today/i.test(await phone.sheet().innerText())), await phone.sheet().innerText());
+await phone.sheet().locator('.ent-stop', { hasText: 'Bloque Norte' }).click();
+await until(async () => { const words = await phone.sheet().innerText(); return words.includes('Go to this stop now') && words.includes('Save location: I’m here') && words.includes('Confirm drop-off') && words.includes('Quick note'); });
 await phone.sheet().getByRole('button', { name: 'Save location: I’m here' }).click();
 await until(async () => (await phone.sheet().innerText()).includes('±'));
 await shot(phone, 'en-04-capture');
 await phone.sheet().getByRole('button', { name: 'Save this point' }).click();
 await until(async () => (await phone.toasts()).some((line) => line.includes('Saved')));
 await sleep(600);
-await phone.page.getByRole('button', { name: 'Another stop: new farm or location' }).click();
+await phone.page.getByRole('button', { name: 'All stops' }).click();
+await phone.sheet().getByRole('button', { name: 'Another stop: new farm or location' }).click();
 await until(async () => (await phone.sheet().innerText()).includes('New farm'));
 await phone.sheet().getByRole('button', { name: 'New farm' }).click();
 await until(async () => (await phone.sheet().innerText()).includes('Continue: save its location'));
 await phone.sheet().locator('.sheet__head button').click();
 await sleep(500);
-await phone.page.getByRole('button', { name: /Finish the delivery/ }).click();
-await until(async () => (await phone.sheet().innerText()).includes('Finish anyway?'));
-await phone.sheet().getByRole('button', { name: 'Keep delivering' }).click();
+await phone.page.getByRole('button', { name: 'All stops' }).click();
+await phone.sheet().getByRole('button', { name: /Finish the delivery \(2 left\)/ }).click();
+await until(async () => (await phone.page.locator('.scrim:not(.scrim--closing) .sheet').last().innerText()).includes('Finish anyway?'));
+await phone.page.locator('.scrim:not(.scrim--closing) .sheet').last().getByRole('button', { name: 'Keep delivering' }).click();
 await sleep(500);
+// The last two, and the end.
+await phone.page.locator('.ent-go').click();
+await until(async () => /2 of 3 delivered/.test(await panelText()));
+await sleep(1400);
+await phone.page.locator('.ent-go').click();
+check('all delivered', await until(async () => /3 of 3 delivered \|.*All delivered \| Today’s 3 stops are confirmed\. \| Finish the delivery/i.test(await panelText())), await panelText());
+await shot(phone, 'en-04b-all-delivered');
 await phone.page.getByRole('button', { name: 'Back' }).click();
 await until(() => phone.says('stops today'));
 
@@ -116,7 +149,7 @@ await phone.close();
 /* ================================================================================== */
 section('The panel\'s Entregas in English');
 
-const panel = await open(site, { path: '/', lang: 'en', viewport: { width: 1366, height: 768 }, gps: null, roads: fakeRoads });
+const panel = await open(site, { path: '/', lang: 'en', viewport: { width: 1366, height: 768 }, gps: null });
 await until(async () => (await panel.text()).includes('Sign in'));
 await panel.page.locator('input[name="email"]').fill(ADMIN.email);
 await panel.page.locator('input[name="password"]').fill(ADMIN.password);
@@ -151,9 +184,16 @@ await panel.sheet().locator('.sheet__head button').click();
 await sleep(500);
 await panel.page.locator('.card', { hasText: 'Libreta 1' }).getByRole('button', { name: 'See and order the route' }).click();
 check('a route', await until(() => panel.says('Route order'), { ms: 10000 }), await panel.text());
-await panel.page.locator('.rp__row', { hasText: 'Casa 1' }).locator('.rp__more').click();
-await until(async () => (await panel.sheet().innerText()).includes('Saved by'));
+check('a stop with a note says so', await until(async () => /Campo Sur[^|]*\|[^|]*\|[^|]*\| Has a note/.test(await panel.text())), await panel.text());
+await panel.page.locator('.rp__row', { hasText: 'Campo Sur' }).locator('.rp__more').click();
+await until(async () => { const words = await panel.sheet().innerText(); return words.includes('Saved by') && /drivers’ quick note/i.test(words) && words.includes('Change the note'); });
 await panel.sheet().locator('.sheet__head button').click();
+await sleep(500);
+await panel.page.locator('.rp__row', { hasText: 'Casa 1' }).locator('.rp__more').click();
+await until(async () => (await panel.sheet().innerText()).includes('Write a note for the drivers'));
+await panel.sheet().getByRole('button', { name: 'Write a note for the drivers' }).click();
+await until(async () => (await panel.page.locator('.scrim:not(.scrim--closing) .sheet').last().innerText()).includes('Save the note'));
+await panel.page.locator('.scrim:not(.scrim--closing) .sheet').last().locator('.sheet__head button').click();
 await sleep(500);
 await panel.page.goto(`${site.origin}/#/reportes/movimientos`);
 check('Movimientos shows what the phone did, in English',

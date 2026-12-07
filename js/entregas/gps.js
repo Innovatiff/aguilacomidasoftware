@@ -61,13 +61,18 @@ export function isBetter(fix, best) {
  * @param {object}   handlers
  * @param {Function} handlers.onFix    (fix, count) — each time the best reading improves
  * @param {Function} handlers.onError  (error) — the phone gave up; nothing more will come
+ * @param {object}   [handlers.first]  a reading already in hand — the map's, a moment old —
+ *   to start from, so the sheet does not open on "searching" when the phone already knows
  * @returns {{ best: () => object|null, stop: () => void }}
  */
-export function watchGps({ onFix, onError } = {}) {
-  let best = null;
+export function watchGps({ onFix, onError, first = null } = {}) {
+  let best = first && Number.isFinite(first.lat) && Number.isFinite(first.lng)
+    ? { lat: first.lat, lng: first.lng, acc: Number.isFinite(first.acc) ? first.acc : 9999, at: first.at || Date.now() }
+    : null;
   let count = 0;
   let id = null;
   let stopped = false;
+  if (best) queueMicrotask(() => { if (!stopped) onFix?.(best, 0); });
 
   const stop = () => {
     stopped = true;
@@ -96,6 +101,46 @@ export function watchGps({ onFix, onError } = {}) {
   }, { enableHighAccuracy: true, maximumAge: 0, timeout: 25000 });
 
   return { best: () => best, stop };
+}
+
+/**
+ * Follows the phone for as long as a map is open: every reading as it comes,
+ * the rough ones too — a dot that is forty metres off is still the van, and a
+ * map with no dot is no help at all.
+ *
+ * Each reading is `{ lat, lng, acc, at, heading, speed }`; `heading` is
+ * degrees from north and only there while the van is moving.
+ *
+ * @param {object}   handlers
+ * @param {Function} handlers.onFix    (fix)
+ * @param {Function} handlers.onError  (error) — the phone could not answer; it keeps trying
+ *   unless the answer was "no permission"
+ * @returns {{ stop: () => void }}
+ */
+export function followGps({ onFix, onError } = {}) {
+  let id = null;
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+    if (id !== null) { try { navigator.geolocation.clearWatch(id); } catch { /* already gone */ } }
+    id = null;
+  };
+  if (!hasGps()) {
+    queueMicrotask(() => { if (!stopped) onError?.(new Error('no-gps')); });
+    return { stop };
+  }
+  id = navigator.geolocation.watchPosition((position) => {
+    if (stopped) return;
+    const { heading, speed } = position.coords;
+    onFix?.({
+      ...fixOf(position),
+      heading: typeof heading === 'number' && Number.isFinite(heading) ? heading : null,
+      speed: typeof speed === 'number' && Number.isFinite(speed) ? speed : null,
+    });
+  }, (error) => {
+    if (!stopped) onError?.(error);
+  }, { enableHighAccuracy: true, maximumAge: 3000, timeout: 30000 });
+  return { stop };
 }
 
 /**

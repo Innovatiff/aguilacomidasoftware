@@ -17,6 +17,8 @@
  *   `routeRuns/{id}`      one ride along a route, written stop by stop.
  *   `deliveryDays/{id}`   one libreta's delivery on one day: what the kitchen
  *                         counted for each stop, and what the driver did.
+ *   `placeNotes/{stop}`   what the drivers wrote for one another about a stop.
+ *   `roadLegs/{from>to}`  the road between two places, as a van drove it.
  *   `couriers/{code}`     who may deliver, published under a scramble of
  *                         their PIN (the PINs themselves stay in `packers`).
  *   `deliveryAccounts/…`  which accounts are delivery phones.
@@ -33,7 +35,9 @@ import {
   serverTimestamp, arrayUnion, deleteField, FieldPath, writeBatch,
   docData, listData, createAccount,
 } from '../firebase.js';
-import { geoKey, pointFrom, isPoint } from '../lib/route.js';
+import {
+  geoKey, pointFrom, isPoint, NOTE_MAX, encodePolyline, legId,
+} from '../lib/route.js';
 import { placeKey } from '../lib/packing.js';
 import { courierCode, newPhoneCode, phoneLogin } from '../lib/pin.js';
 import { emptyFarm, newLocationId } from './farms.js';
@@ -245,16 +249,20 @@ export function watchDay(day, lineId, onData, onError) {
  * six and none at seven would stay on the driver's list with the six o'clock
  * number — and so nothing the driver has written is touched.
  */
-export function publishLoad(day, line, { load, totals }, by = '') {
+export function publishLoad(day, line, { load, totals, notes = {} }, by = '') {
   return setDoc(dayRef(day, line.id), {
     date: day,
     lineId: line.id,
     lineName: line.name || '',
     load,
     totals,
+    // What the office wrote for the people of each stop (see `stopLoads`).
+    // Replaced whole with the count: a note taken out of somebody's file at
+    // nine must not still be on the driver's screen at ten.
+    notes,
     loadAt: Date.now(),
     loadBy: String(by || ''),
-  }, { mergeFields: ['date', 'lineId', 'lineName', 'load', 'totals', 'loadAt', 'loadBy'] });
+  }, { mergeFields: ['date', 'lineId', 'lineName', 'load', 'totals', 'notes', 'loadAt', 'loadBy'] });
 }
 
 /** The driver's half: who is taking this libreta out, and since when. */
@@ -318,6 +326,99 @@ export function finishDelivery(day, line) {
   return setDoc(dayRef(day, line.id), {
     date: day, lineId: line.id, lineName: line.name || '', finishedAt: Date.now(), updatedAt: Date.now(),
   }, { merge: true });
+}
+
+/* --- Notes about a stop, between drivers ------------------------------------------------ */
+
+const notesRef = () => collection(db, 'placeNotes');
+
+/**
+ * Every stop's quick note, live: `{ [stopKey]: { text, at, by } }`.
+ *
+ * All of them in one listener: there is one short document per stop that has
+ * a note, and a route is a dozen stops.
+ */
+export function watchPlaceNotes(onData, onError) {
+  return onSnapshot(notesRef(), (snap) => {
+    const out = {};
+    snap.forEach((one) => {
+      const found = one.data();
+      const text = String(found.text || '').trim();
+      if (text) out[one.id] = { text, at: Number(found.at) || 0, by: String(found.by || '') };
+    });
+    onData(out);
+  }, onError);
+}
+
+/** A quick note as it is kept: one paragraph, no longer than a note should be. */
+export const cleanPlaceNote = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, NOTE_MAX);
+
+/**
+ * Writes what the drivers should know about a stop — or, with nothing
+ * written, takes the note away.
+ *
+ * The whole note, every time, under the stop's own name: the last one to
+ * write is what stays, with who and when.
+ *
+ * @param {object} stop    `{ key, farm, place }`
+ * @param {string} text
+ * @param {object} [author] `{ name }`
+ */
+export function savePlaceNote(stop, text, author) {
+  const clean = cleanPlaceNote(text);
+  if (!stop?.key) return Promise.reject(new Error(t('Escoge la parada.')));
+  if (!clean) return deleteDoc(doc(db, 'placeNotes', stop.key));
+  return setDoc(doc(db, 'placeNotes', stop.key), {
+    key: stop.key,
+    farmId: stop.farm?.id || '',
+    locationId: stop.place?.id || '',
+    text: clean,
+    at: Date.now(),
+    by: author?.name || '',
+    updatedAt: serverTimestamp(),
+  });
+}
+
+/* --- The road, learned by driving it ---------------------------------------------------- */
+
+/**
+ * Every road a van has driven between two places, live:
+ * `{ [legId]: { from, to, line, m, s, at, by } }` — `line` is the path as
+ * short text (`encodePolyline(path, 5)`).
+ *
+ * One listener over all of them: a road is a kilobyte or two, there is one
+ * per pair of neighbouring stops, and after the first read the phone keeps
+ * them — which is what puts the line on the map where there is no signal.
+ */
+export function watchRoadLegs(onData, onError) {
+  return onSnapshot(collection(db, 'roadLegs'), (snap) => {
+    const out = {};
+    snap.forEach((one) => { out[one.id] = one.data(); });
+    onData(out);
+  }, onError);
+}
+
+/**
+ * Writes down the road just driven from one place to the next.
+ *
+ * @param {object} leg     `{ from, to, path, m, s }` — the two places' keys and what `trailLeg` made
+ * @param {object} [author] `{ name }`
+ * @param {string} [day]
+ */
+export function saveRoadLeg(leg, author, day = '') {
+  const line = encodePolyline(leg.path, 5);
+  if (!leg?.from || !leg?.to || !line || line.length > 20000) return Promise.resolve();
+  return setDoc(doc(db, 'roadLegs', legId(leg.from, leg.to)), {
+    from: leg.from,
+    to: leg.to,
+    line,
+    m: Math.round(Number(leg.m) || 0),
+    s: Math.round(Number(leg.s) || 0),
+    at: Date.now(),
+    by: author?.name || '',
+    day: String(day || ''),
+    updatedAt: serverTimestamp(),
+  });
 }
 
 /* --- Who may deliver ---------------------------------------------------------------- */

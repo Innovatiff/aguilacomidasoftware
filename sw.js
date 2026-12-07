@@ -12,7 +12,7 @@
  * Bump VERSION when the shell list changes; `activate` drops every older cache.
  */
 
-const VERSION = 'aguila-panel-v6';
+const VERSION = 'aguila-panel-v7';
 
 /*
  * Everything the delivery app is made of, kept from the first time the phone
@@ -29,14 +29,17 @@ const ENTREGAS = [
   './js/data/packing.js',
   './js/data/roads.js',
   './js/entregas/actions.js',
+  './js/entregas/awake.js',
   './js/entregas/frame.js',
   './js/entregas/gps.js',
   './js/entregas/local.js',
   './js/entregas/main.js',
+  './js/entregas/map.js',
   './js/entregas/session.js',
   './js/entregas/share.js',
   './js/entregas/state.js',
   './js/entregas/sync.js',
+  './js/entregas/trail.js',
   './js/entregas/views/activate.js',
   './js/entregas/views/build.js',
   './js/entregas/views/capture.js',
@@ -67,6 +70,7 @@ const ENTREGAS = [
   './js/ui/overlay.js',
   './js/ui/route-plan.js',
   './js/ui/sortable.js',
+  './js/vendor/leaflet/leaflet-src.esm.js',
   './js/version.js',
   'https://www.gstatic.com/firebasejs/12.17.1/firebase-app.js',
   'https://www.gstatic.com/firebasejs/12.17.1/firebase-auth.js',
@@ -88,6 +92,7 @@ const SHELL = [
   './css/pos.css',
   './css/print.css',
   './css/entregas.css',
+  './js/vendor/leaflet/leaflet.css',
   './assets/icon.svg',
   './assets/icon-180.png',
   './assets/empaque.svg',
@@ -125,10 +130,87 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== VERSION).map((key) => caches.delete(key))))
+      // The squares of the map are kept across versions: the roads did not
+      // change because the app did.
+      .then((keys) => Promise.all(keys.filter((key) => key !== VERSION && key !== MAP_CACHE).map((key) => caches.delete(key))))
       .then(() => self.clients.claim()),
   );
 });
+
+/*
+ * The store of a version before this one, come back.
+ *
+ * The worker being replaced may still be answering a page at the moment it
+ * is replaced — and it writes what it fetched into its own store, by name,
+ * after `activate` above has dropped that store. What is left is a small
+ * store of the old name that nothing would remove until the next version.
+ * So each time the app is opened, a store of an *earlier* number goes. Only
+ * earlier: one with a later number belongs to a version that is installing
+ * right now, and is not this worker's to touch.
+ */
+const [, FAMILY, NUMBER] = /^(.*-v)(\d+)$/.exec(VERSION) || [];
+const isEarlier = (key) => {
+  const found = /^(.*-v)(\d+)$/.exec(key);
+  return !!FAMILY && !!found && found[1] === FAMILY && Number(found[2]) < Number(NUMBER);
+};
+const dropEarlier = () => caches.keys()
+  .then((keys) => Promise.all(keys.filter(isEarlier).map((key) => caches.delete(key))))
+  .catch(() => { /* next time */ });
+
+/* --- The squares of the map -------------------------------------------------
+ *
+ * The delivery app draws its streets from OpenStreetMap's map tiles
+ * (js/entregas/map.js). A van drives the same roads every morning, and part
+ * of them has no signal — so a square that has been seen once is kept here
+ * and answered from the phone from then on. That is also what their
+ * conditions ask for: keep what you were given instead of asking again.
+ *
+ * Only what somebody actually looked at is kept; nothing is fetched ahead —
+ * their conditions forbid "saving an area for later", and this does not: it
+ * is the same squares the driver already saw, shown again. After a week a
+ * square is asked for again when there is signal (their own answer says a
+ * week is how long one may be shown while it is being checked), and the old
+ * one is still used when there is none. When there are too many, the ones
+ * kept longest ago go first.
+ */
+
+const MAP_HOST = 'tile.openstreetmap.org';
+const MAP_CACHE = 'aguila-map-v1';
+const MAP_MOST = 3000;                              // about 30 MB of squares
+const MAP_FRESH = 7 * 24 * 60 * 60 * 1000;
+let mapPuts = 0;
+
+const keptAt = (response) => Number(response.headers.get('x-kept')) || 0;
+
+async function mapTile(request) {
+  const cache = await caches.open(MAP_CACHE);
+  const hit = await cache.match(request);
+  if (hit && Date.now() - keptAt(hit) < MAP_FRESH) return hit;
+  try {
+    const response = await fetch(request);
+    if (!response.ok) return hit || response;
+    // Kept with the day it was kept on; the answer itself is handed back as it came.
+    const copy = await response.clone().blob();
+    cache.put(request, new Response(copy, {
+      status: 200,
+      headers: { 'content-type': response.headers.get('content-type') || 'image/png', 'x-kept': String(Date.now()) },
+    })).then(() => {
+      mapPuts += 1;
+      if (mapPuts % 60 === 0) trimMap(cache);
+    }).catch(() => { /* a full phone keeps what it has */ });
+    return response;
+  } catch (error) {
+    if (hit) return hit;
+    throw error;
+  }
+}
+
+async function trimMap(cache) {
+  const keys = await cache.keys();
+  if (keys.length <= MAP_MOST) return;
+  // In the order they were kept: the oldest first.
+  await Promise.all(keys.slice(0, keys.length - MAP_MOST + 200).map((key) => cache.delete(key)));
+}
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
@@ -137,6 +219,11 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   const isApi = /googleapis\.com|firebaseio\.com|firebaseapp\.com|identitytoolkit/.test(url.hostname);
   if (isApi) return;   // let the Firebase SDK handle its own offline behaviour
+
+  if (url.hostname === MAP_HOST) {
+    event.respondWith(mapTile(request));
+    return;
+  }
 
   const sameOrigin = url.origin === self.location.origin;
   const isAppCode = sameOrigin
@@ -152,6 +239,7 @@ self.addEventListener('fetch', (event) => {
    * is just no longer the preferred answer when the network can reply.
    */
   if (isAppCode) {
+    if (request.mode === 'navigate') event.waitUntil(dropEarlier());
     event.respondWith(
       fetch(request)
         .then((response) => {

@@ -14,12 +14,16 @@ import {
   startDatabase, stopDatabase, seed, read, readAll, account, startSite, open, closeBrowser,
   check, same, section, tally, until, sleep,
 } from './harness.mjs';
-import { ADMIN, WHERE, baseSeed, fakeRoads } from './seeds.mjs';
+import { ADMIN, WHERE, baseSeed } from './seeds.mjs';
 import { phoneLogin, courierCode } from '../../js/lib/pin.js';
 
 // The rules as they were published the day before Entregas (version 86), kept
 // here as they were: what a database answers with until somebody pastes the new ones.
-const OLD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/rules-before-entregas.rules');
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const OLD = path.join(HERE, 'fixtures/rules-before-entregas.rules');
+// And as they were published with Entregas itself (version 87): everything of
+// Entregas but what came after it — the drivers' notes and the roads the map learns.
+const V87 = path.join(HERE, 'fixtures/rules-v87.rules');
 
 await startDatabase({ rulesFile: OLD });
 await seed(baseSeed());
@@ -76,7 +80,7 @@ same('no errors on the panel', panel.errors, []);
 /* ================================================================================== */
 section('The office arms a route, with yesterday\'s rules');
 
-const office = await open(site, { path: '/entregas', roads: fakeRoads, gps: { ...WHERE.kitchen, acc: 5 } });
+const office = await open(site, { path: '/entregas', gps: { ...WHERE.kitchen, acc: 5 } });
 check('the office signs in to the delivery app', await officeIn(office));
 await office.page.locator('.card', { hasText: 'Libreta 1' }).getByRole('button', { name: 'Armar la ruta' }).click();
 await until(() => office.says('Salida: la cocina'));
@@ -127,9 +131,9 @@ check('a code cannot work yet, and the phone says why',
   await until(() => phone.says('Falta un paso en la oficina'), { ms: 15000 }), await phone.text());
 
 /* ================================================================================== */
-section('The new rules are published');
+section('The rules of Entregas are published (version 87\'s)');
 
-await startDatabase({ keep: true });
+await startDatabase({ rulesFile: V87, keep: true });
 await seed({
   [`deliveryAccounts/${login.email}`]: { email: login.email, code: CODE, label: 'Camioneta 1', account: 'ready' },
   [`couriers/${courierCode('4821')}`]: { packerId: 'p1', name: 'Juan Reparte', lineId: 'l1', canRoute: false },
@@ -156,7 +160,52 @@ check('and the panel\'s Entregas opens in full',
 check('with today\'s count published at last',
   !!(await until(async () => { const found = await readAll('deliveryDays'); return Object.values(found).some((one) => one.load) ? found : null; }, { ms: 20000 })));
 
+/* ================================================================================== */
+section('…but not yet the ones this version adds: the map works, the notes wait');
+
+check('the panel says there are new rules to publish, and what does not work without them',
+  await until(() => panel.says('Hay reglas nuevas que publicar en Firebase'), { ms: 12000 })
+  && await panel.says('las notas rápidas'), await panel.text());
+check('with the rest of Entregas still on the screen', await panel.says('Repartidores') && await panel.says('Teléfonos'));
+check('and the rules one press away', await panel.page.getByRole('button', { name: 'Copiar las reglas' }).count() === 1);
+
+for (const digit of '4821') await phone.page.locator('.ent-key', { hasText: new RegExp(`^${digit}$`) }).click();
+await until(() => phone.says('Libreta 1'), { ms: 10000 });
+await phone.page.getByRole('button', { name: 'Entregar', exact: true }).click();
+check('the map opens and the first stop is there to confirm',
+  await until(async () => (await phone.page.locator('.ent-go').count()) === 1 && (await phone.page.locator('.ent-mark--next').count()) === 1, { ms: 12000 }), await phone.text());
+await phone.page.locator('.ent-nav__more').getByRole('button', { name: 'Nota rápida' }).click();
+check('the quick note says what is missing instead of failing',
+  await until(async () => (await phone.sheet().innerText()).includes('falta publicar las reglas nuevas')), await phone.sheet().innerText());
+same('with nothing to type into', await phone.sheet().locator('textarea').count(), 0);
+await phone.sheet().locator('.sheet__head button').click();
+await sleep(500);
+await phone.moveTo(WHERE['fA:a1'].lat, WHERE['fA:a1'].lng, 6);
+await until(async () => /llegaste/i.test(await phone.page.locator('.ent-nav__panel').innerText()));
+await phone.page.locator('.ent-go').click();
+check('confirming a stop works as before',
+  !!(await until(async () => { const days = Object.values(await readAll('deliveryDays')); return days.find((one) => one.done?.['fA:a1']); }, { ms: 10000 })));
+same('nothing was written where these rules have nothing', [Object.keys(await readAll('placeNotes')), Object.keys(await readAll('roadLegs'))], [[], []]);
+same('no errors on the phone or the panel', [phone.errors, panel.errors], [[], []]);
+
+/* ================================================================================== */
+section('This version\'s rules are published');
+
+await startDatabase({ keep: true });
+await phone.page.reload();
+await until(() => phone.says('Libreta 1'), { ms: 12000 });
+await phone.page.getByRole('button', { name: /Entregar|Seguir entregando/ }).click();
+await until(async () => (await phone.page.locator('.ent-go').count()) === 1, { ms: 12000 });
+await phone.page.locator('.ent-nav__more').getByRole('button', { name: 'Nota rápida' }).click();
+await phone.sheet().locator('#ent-note').fill('Tocar el claxon');
+await phone.sheet().getByRole('button', { name: 'Guardar la nota' }).click();
+check('now the quick note saves', !!(await until(async () => Object.values(await readAll('placeNotes')).find((one) => one.text === 'Tocar el claxon'), { ms: 10000 })));
+await panel.page.reload();
+check('and the panel no longer asks for anything',
+  await until(async () => (await panel.says('Repartidores')) && !(await panel.says('Hay reglas nuevas que publicar')), { ms: 15000 }), await panel.text());
+
 same('no errors anywhere', [panel.errors, office.errors, phone.errors], [[], [], []]);
+same('nothing was asked of any routing server', [panel.asked, office.asked, phone.asked], [[], [], []]);
 await panel.close(); await office.close(); await phone.close();
 
 await closeBrowser();

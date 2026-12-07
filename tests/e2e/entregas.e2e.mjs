@@ -11,8 +11,9 @@ import {
   startDatabase, stopDatabase, seed, read, readAll, remove, account, startSite, open, closeBrowser,
   check, same, section, tally, until, sleep, todayKey,
 } from './harness.mjs';
-import { ADMIN, WHERE, baseSeed, fakeRoads, person } from './seeds.mjs';
+import { ADMIN, WHERE, baseSeed, person, driveBetween, roadLine } from './seeds.mjs';
 import { phoneLogin, courierCode } from '../../js/lib/pin.js';
+import { decodePolyline } from '../../js/lib/route.js';
 
 const SHOTS = process.env.SHOTS || '';
 const shot = async (app, name) => { if (SHOTS) await app.page.screenshot({ path: `${SHOTS}/${name}.png` }); };
@@ -50,7 +51,7 @@ async function saveStop(app, key, label, button = 'Guardar este punto') {
 /* ================================================================================== */
 section('The office arms a route');
 
-const office = await open(site, { path: '/entregas', roads: fakeRoads, gps: { ...WHERE.kitchen, acc: 5 } });
+const office = await open(site, { path: '/entregas', gps: { ...WHERE.kitchen, acc: 5 } });
 check('the office signs in from the activation screen', await officeIn(office));
 same('nothing on the screen leads to the panel',
   await office.page.locator('a[href]').evaluateAll((links) => links.map((a) => a.getAttribute('href'))
@@ -154,16 +155,14 @@ await office.page.getByRole('button', { name: 'Buscar el mejor orden' }).click()
 check('a better order is offered, with what it saves',
   await until(() => office.says('Mejor orden encontrado'), { ms: 15000 }));
 text = await office.text();
-check('it was measured by road', text.includes('por carretera') && office.asked.length === 1);
-same('the routing service was sent coordinates and nothing else',
-  [office.asked[0].coords.length, /^https:\/\/router\.project-osrm\.org\/table\/v1\/driving\/[-\d.,;]+\?annotations=duration,distance$/.test(office.asked[0].url)], [7, true]);
+check('it is measured by the straight line, and says so', text.includes('en línea recta, estimado') && !text.includes('por carretera'), text.slice(0, 500));
 await shot(office, '05-plan-suggestion');
 await office.page.getByRole('button', { name: 'Usar este orden' }).click();
 await until(async () => (await office.toasts()).some((line) => line.includes('mejor orden')));
 route = await until(async () => { const found = await read('routes/l1'); return found?.optimized ? found : null; });
 check('taking it saves the new order, and what it was measured at',
-  route && route.optimized.source === 'road' && route.optimized.m < route.optimized.fromM
-  && new Set(route.order).size === 6 && route.order.join() !== KEYS.join());
+  route && route.optimized.source === 'line' && route.optimized.m < route.optimized.fromM
+  && new Set(route.order).size === 6 && route.order.join() !== KEYS.join(), JSON.stringify(route?.optimized));
 // The two houses that are 150 m apart end up next to each other.
 const near = [route.order.indexOf('fA:a1'), route.order.indexOf('fA:a2')];
 check('neighbours are visited together', Math.abs(near[0] - near[1]) === 1, JSON.stringify(route.order));
@@ -173,25 +172,13 @@ check('asked again, the order it now has is the best', await (async () => {
   await office.page.getByRole('button', { name: 'Buscar el mejor orden' }).click();
   return until(async () => (await office.text()).includes('ya es el mejor que encontramos'), { ms: 15000 });
 })());
+same('nothing was asked of any routing server: no coordinates left the phone for one', office.asked, []);
 
 same('no errors on the office\'s phone', office.errors, []);
 await office.close();
 
-/* ================================================================================== */
-section('With no routing service: the straight-line estimate');
-
-const noRoads = await open(site, { path: '/entregas', roads: null });
-await officeIn(noRoads);
-await card(noRoads, 'Libreta 1').getByRole('button', { name: 'Ver la ruta' }).click();
-await until(() => noRoads.says('Orden de la ruta'));
-// Put it back in a bad order by hand, from the database, and ask again.
+// From here on the libreta is driven in the order it was ridden, so the script knows which door is next.
 await seed({ 'routes/l1': { ...route, order: KEYS } });
-await until(async () => /1 \| Mucci Farms \| Casa 1/.test(await noRoads.text()));
-await noRoads.page.getByRole('button', { name: 'Buscar el mejor orden' }).click();
-check('with the service down an order is still found, and it says it is an estimate',
-  await until(async () => (await noRoads.says('Mejor orden encontrado')) && (await noRoads.says('en línea recta, estimado')), { ms: 20000 }));
-same('no errors', noRoads.errors, []);
-await noRoads.close();
 
 /* ================================================================================== */
 section('The kitchen counts what each stop carries');
@@ -248,6 +235,12 @@ const phone = await open(site, { path: '/entregas#activar=K7M2-X9QD', gps: { ...
 check('the link from the office activates the phone and asks who delivers',
   await until(() => phone.says('¿Quién entrega?'), { ms: 15000 }));
 check('the code does not stay in the address', !phone.page.url().includes('activar'));
+// The keypad's screen and the marks on the map once shared a class name, and each was drawn as the other.
+same('the keypad is drawn on the page itself: no colour, no border and no shape of its own',
+  await phone.page.evaluate(() => {
+    const look = getComputedStyle(document.querySelector('.ent-pin'));
+    return [look.backgroundColor, look.borderTopWidth, look.borderRadius, look.display];
+  }), ['rgba(0, 0, 0, 0)', '0px', '0px', 'flex']);
 
 const key = (digit) => phone.page.locator('.ent-key', { hasText: new RegExp(`^${digit}$`) }).click();
 const typePin = async (pin) => { for (const digit of pin) await key(digit); };
@@ -263,7 +256,8 @@ check('the right number opens the app for that person',
   await until(() => phone.says('Juan'), { ms: 8000 }) && await until(() => phone.says('Libreta 1')));
 text = await phone.text();
 check('they see the libreta the office gave them and not the other', text.includes('Libreta 1') && !text.includes('Libreta 2'), text);
-check('with what it carries today', /4 \| paradas hoy \| 4 \| bolsas \| 8 \| comidas/i.test(text), text);
+check('with what it carries today',
+  await until(async () => /4 \| paradas hoy \| 4 \| bolsas \| 8 \| comidas/i.test(await phone.text())), await phone.text());
 same('and cannot arm or change the route',
   [await phone.page.getByRole('button', { name: 'Armar la ruta' }).count(),
     await phone.page.getByRole('button', { name: 'Entregar', exact: true }).count()], [0, 1]);
@@ -279,69 +273,239 @@ await phone.page.getByRole('button', { name: 'Volver' }).click();
 await until(() => phone.says('paradas hoy'));
 
 /* ================================================================================== */
-section('Delivering');
+section('Delivering: the map');
+
+const go = () => phone.page.locator('.ent-go');
+/** The lines on a map as [colour, dashes] — the roads and guides, not the circle of doubt round the van. */
+const roadsOn = (app) => app.page.locator('.leaflet-overlay-pane path').evaluateAll((paths) => paths
+  .map((path) => [path.getAttribute('stroke'), path.getAttribute('stroke-dasharray') || ''])
+  .filter(([colour]) => colour && colour !== 'none'));
+const panelText = async () => (await phone.page.locator('.ent-nav__panel').innerText()).replace(/\s*\n\s*/g, ' | ');
+const dayNow = () => read(`deliveryDays/${DAY}_l1`);
+/** Whether the map is still keeping the van and the stop in view by itself, with the stop's pin on the screen. */
+const inView = (app) => until(() => app.page.evaluate(() => {
+  const box = document.querySelector('.ent-nav__mapwrap').getBoundingClientRect();
+  const pin = document.querySelector('.ent-mark--next')?.getBoundingClientRect();
+  const van = document.querySelector('.ent-van')?.getBoundingClientRect();
+  const inside = (one) => one && one.left >= box.left && one.right <= box.right && one.top >= box.top && one.bottom <= box.bottom;
+  return inside(pin) && (!van || inside(van)) && document.querySelector('.ent-nav__locate').hidden;
+}), { ms: 5000 });
 
 await phone.page.getByRole('button', { name: 'Entregar', exact: true }).click();
-check('the first stop of the route is up, with what to carry to its door',
-  await until(async () => /siguiente parada \| 1 de 4 \| Mucci Farms \| Casa 1 \| 1 \| bolsa \| 2 \| personas \| 3 \| comidas/i.test(await phone.text())),
-  await phone.text());
-same('«Ir» opens the phone\'s map on the saved point',
-  await phone.page.locator('.ent-next a.btn').getAttribute('href'),
-  'https://www.google.com/maps/dir/?api=1&destination=42.0712,-82.6204&travelmode=driving');
-check('stops with nobody eating today are set apart', await phone.says('2 paradas no llevan pedido hoy'));
-check('somebody who only delivers is not offered to move a saved point',
-  !(await phone.says('Corregir la ubicación')));
-await shot(phone, '07-deliver-start');
+check('Entregar opens on a map, with the first stop of the route under it and what to carry to its door',
+  await until(async () => /siguiente parada \| 1 de 4 \|.*Mucci Farms \| Casa 1 \| 1 \| bolsa \| 2 \| personas \| 3 \| comidas/i.test(await panelText())),
+  await panelText());
+check('the map is there', await phone.page.locator('.ent-nav__map.leaflet-container').count() === 1);
+same('one pin a stop of today — the next one marked — and the kitchen; the houses with no order today are not on it',
+  [await phone.page.locator('.ent-mark--next').innerText(), await phone.page.locator('.ent-mark--todo').count(),
+    await phone.page.locator('.ent-mark--home').count(), await phone.page.locator('.ent-mark').count()], ['1', 3, 1, 5]);
+check('the van is on it', await until(async () => await phone.page.locator('.ent-van').count() === 1));
+same('the marks are round and the size they are meant to be: the next stop the biggest',
+  await phone.page.evaluate(() => ['next', 'todo', 'home'].map((kind) => {
+    const box = document.querySelector(`.ent-mark--${kind}`).getBoundingClientRect();
+    return [kind, Math.round(box.width), Math.round(box.height)];
+  })), [['next', 46, 46], ['todo', 32, 32], ['home', 30, 30]]);
+// Nobody has driven this libreta with the app yet: no road is known, and none is invented.
+same('with no road driven yet, the drive is drawn as straight guides — one a stretch, and one from the van to the door',
+  await until(async () => {
+    const dashes = (await roadsOn(phone)).map(([, dash]) => dash);
+    return dashes.length === 6 ? dashes.sort() : null;
+  }), ['2 11', '6 9', '6 9', '6 9', '6 9', '6 9']);
+check('and the distance is an estimate, said as one', await until(async () => /≈ 3\.\d km/.test(await panelText())), await panelText());
+check('the map\'s squares are asked for by their place on the map and nothing else',
+  phone.tiles.length > 0 && phone.tiles.every((one) => /^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/.test(one.url)
+    && (!one.referer || one.referer === `${site.origin}/`)), JSON.stringify(phone.tiles.slice(0, 2)));
+same('what leads off the screen: the phone\'s own map for this stop, and the map\'s credit',
+  await phone.page.locator('a[href]').evaluateAll((links) => links.map((a) => a.getAttribute('href')).sort()),
+  ['https://www.google.com/maps/dir/?api=1&destination=42.0712,-82.6204&travelmode=driving', 'https://www.openstreetmap.org/copyright']);
+check('the screen is simple: one big button and two small ones',
+  await go().count() === 1 && await phone.page.locator('.ent-nav__more .btn').count() === 2
+  && await phone.page.evaluate(() => {
+    const big = document.querySelector('.ent-go').getBoundingClientRect();
+    const small = [...document.querySelectorAll('.ent-nav__more .btn')].map((one) => one.getBoundingClientRect().height);
+    return big.height >= 60 && big.width > 300 && small.every((height) => height < big.height);
+  }));
+check('the map frames the van and the first stop by itself', await inView(phone));
+await sleep(700);
+await shot(phone, '07-deliver-map');
 
-await phone.page.getByRole('button', { name: 'Salgo de la cocina: empezar la entrega' }).click();
-let today = await until(async () => { const found = await read(`deliveryDays/${DAY}_l1`); return found?.startedAt ? found : null; });
-same('leaving the kitchen is written down, with who is driving',
+// The van pulls out and drives to the first door: nobody presses anything.
+let today = await dayNow();
+check('nothing says the van has left while it is still at the kitchen', !today.startedAt);
+const drive = async (from, to) => {
+  for (const at of driveBetween(from, to)) { await phone.moveTo(at.lat, at.lng, 6); await sleep(45); }
+};
+await drive(WHERE.kitchen, WHERE['fA:a1']);
+today = await until(async () => { const found = await dayNow(); return found?.startedAt ? found : null; });
+same('leaving the kitchen is written down by itself, with who is driving',
   [today?.courier?.name, today?.courier?.packerId], ['Juan Reparte', 'p1']);
 
-await phone.moveTo(WHERE['fA:a1'].lat, WHERE['fA:a1'].lng, 6);
-await phone.page.locator('.ent-next').getByRole('button', { name: 'Entregado' }).click();
-today = await until(async () => { const found = await read(`deliveryDays/${DAY}_l1`); return found?.done?.['fA:a1']?.lat ? found : null; });
-check('a stop handed over is written down: when, by whom, and where the phone was',
+// At the door.
+check('at the door the screen says so', await until(async () => /llegaste/i.test(await panelText())), await panelText());
+await shot(phone, '08-deliver-here');
+await go().click();
+today = await until(async () => { const found = await dayNow(); return found?.done?.['fA:a1'] ? found : null; });
+check('confirming writes the stop down: when, by whom, and where the phone was',
   today && today.done['fA:a1'].by === 'Juan Reparte' && Math.abs(today.done['fA:a1'].at - Date.now()) < 60000
-  && today.done['fA:a1'].lat === WHERE['fA:a1'].lat, JSON.stringify(today?.done));
-check('the next stop comes up, and the count of what is left',
-  await until(async () => /1 de 4 entregadas \| Quedan 3 bolsas.*siguiente parada \| 2 de 4 \| Berry Fields \| Campo Sur/i.test(await phone.text())),
-  await phone.text());
+  && today.done['fA:a1'].lat === WHERE['fA:a1'].lat && today.done['fA:a1'].lng === WHERE['fA:a1'].lng, JSON.stringify(today?.done));
+check('and the next stop comes up by itself, with what is left',
+  await until(async () => /1 de 4 entregadas \| Quedan 3 bolsas.*siguiente parada \| 2 de 4 \|.*Berry Fields \| Campo Sur/i.test(await panelText())),
+  await panelText());
+// A second tap meant for the first stop must not confirm the second.
+await go().click();
+await sleep(400);
+same('a second tap straight after does nothing: not the next stop, not a question',
+  [!!(await dayNow()).done['fB:b1'], await phone.page.locator('.scrim').count()], [false, 0]);
 same('the kitchen\'s count is untouched by the phone', today.load['fA:a1'], { people: 2, plates: 3, bags: 1 });
+check('and the map moves to show the van and that next stop', await inView(phone));
 
-// A stop further down, out of order; then taken back.
-await phone.page.locator('.ent-stop', { hasText: 'Bloque Norte' }).click();
-await phone.sheet().getByRole('button', { name: 'Entregado' }).click();
-today = await until(async () => { const found = await read(`deliveryDays/${DAY}_l1`); return found?.done?.['fA:a3'] ? found : null; });
-check('any stop can be marked from the list', !!today);
+// The way it came is the road to that door from now on.
+const learned = await until(async () => read('roadLegs/kitchen>fA:a1'));
+const drawn = learned ? decodePolyline(learned.line, 5) : [];
+check('the road just driven is written down: from the kitchen to that door, as the van went',
+  learned && learned.from === 'kitchen' && learned.to === 'fA:a1' && learned.by === 'Juan Reparte'
+  && learned.m > 3600 && learned.m < 4000 && drawn.length >= 3
+  && Math.abs(drawn[0][0] - WHERE.kitchen.lat) < 0.001 && Math.abs(drawn[drawn.length - 1][1] - WHERE['fA:a1'].lng) < 0.001
+  // …round the corner, not across the field.
+  && drawn.some((point) => Math.abs(point[0] - WHERE.kitchen.lat) < 0.0005 && Math.abs(point[1] - WHERE['fA:a1'].lng) < 0.0005),
+  JSON.stringify(learned));
+
+// Taken back, from the strip that says what was just confirmed.
+await phone.page.locator('.ent-nav__undo button').click();
+today = await until(async () => { const found = await dayNow(); return found && !found.done?.['fA:a1'] ? found : null; });
+check('«Deshacer» takes the stop back, and it is the one in hand again',
+  today && await until(async () => /siguiente parada \| 1 de 4/i.test(await panelText())), await panelText());
+await sleep(1400);
+await go().click();
+await until(async () => (await dayNow())?.done?.['fA:a1']);
+await until(async () => /2 de 4/.test(await panelText()));
+
+// From five kilometres away, it asks.
+await sleep(1400);
+await go().click();
+check('confirming a stop from far away is asked about first',
+  await until(async () => (await phone.sheet().innerText()).includes('¿Confirmar desde aquí?')), await phone.text('body'));
+await phone.sheet().getByRole('button', { name: 'No', exact: true }).click();
 await sleep(600);
-await phone.page.locator('.ent-stop.is-done', { hasText: 'Bloque Norte' }).click();
-check('a delivered stop says when and by whom', await until(async () => /Entregada a las .* · Juan Reparte/.test(await phone.sheet().innerText())));
-await phone.sheet().getByRole('button', { name: 'Deshacer: no se entregó' }).click();
-today = await until(async () => { const found = await read(`deliveryDays/${DAY}_l1`); return found && !found.done?.['fA:a3'] ? found : null; });
-check('and can be taken back', today && !!today.done['fA:a1'] && !today.done['fA:a3'], JSON.stringify(today?.done));
+check('and "No" leaves it unconfirmed', !(await dayNow()).done['fB:b1']);
+
+// Every stop, behind the button at the top; one of them taken out of its turn.
+await phone.page.getByRole('button', { name: 'Todas las paradas' }).click();
+let listed = await until(async () => { const words = (await phone.sheet().innerText()).replace(/\s*\n\s*/g, ' | '); return /por entregar/i.test(words) ? words : ''; });
+check('the list has what is left, what was handed over, and what carries nothing today',
+  /por entregar \| 3 \|.*Campo Sur.*Casa 2.*Bloque Norte.*entregadas \| 1 \|.*Casa 1.*2 paradas no llevan pedido hoy/i.test(listed), listed);
+await phone.sheet().locator('.ent-stop', { hasText: 'Bloque Norte' }).click();
+await until(async () => (await phone.sheet().innerText()).includes('Ir a esta parada ahora'));
+check('somebody who only delivers is not offered to move a saved point',
+  !(await phone.sheet().innerText()).includes('Corregir la ubicación'));
+await phone.sheet().getByRole('button', { name: 'Ir a esta parada ahora' }).click();
+check('a stop can be taken out of its turn: it becomes the one in hand',
+  await until(async () => /parada escogida \| 4 de 4 \|.*Mucci Farms \| Bloque Norte/i.test(await panelText())), await panelText());
+same('and the pin that is marked is its own', await phone.page.locator('.ent-mark--next').innerText(), '4');
+check('with the map on it', await inView(phone));
 await sleep(600);
+await phone.moveTo(WHERE['fA:a3'].lat, WHERE['fA:a3'].lng, 6);
+await until(async () => /llegaste/i.test(await panelText()));
+await go().click();
+check('a stretch the phone did not see the whole of is not kept as a road', !(await read('roadLegs/fA:a1>fA:a3')));
+check('after it, the route picks up where it was',
+  await until(async () => (await dayNow())?.done?.['fA:a3'])
+  && await until(async () => /2 de 4 entregadas.*siguiente parada \| 2 de 4 \|.*Campo Sur/i.test(await panelText())), await panelText());
+
+check('and the map is on the next stop again, five kilometres off, without anybody touching it', await inView(phone));
+
+// A hand on the map stops it following; one button brings it back.
+await phone.page.mouse.move(195, 250);
+await phone.page.mouse.down();
+await phone.page.mouse.move(120, 180, { steps: 6 });
+await phone.page.mouse.up();
+check('dragging the map leaves it where it was put, and offers the way back',
+  await until(async () => !(await phone.page.locator('.ent-nav__locate').isHidden())));
+await phone.page.locator('.ent-nav__locate').click();
+check('and "back to where I am" frames the van and the stop again', await inView(phone));
+
+/* ================================================================================== */
+section('Delivering: the notes');
+
+// The drivers' own note about a door.
+await phone.page.locator('.ent-nav__more').getByRole('button', { name: 'Nota rápida' }).click();
+await phone.sheet().locator('#ent-note').fill('  Portón azul,   tocar el claxon ');
+await phone.sheet().getByRole('button', { name: 'Guardar la nota' }).click();
+let note = await until(async () => read('placeNotes/fB:b1'));
+same('a quick note is kept for that stop, tidy, with who wrote it',
+  [note?.key, note?.farmId, note?.locationId, note?.text, note?.by], ['fB:b1', 'fB', 'b1', 'Portón azul, tocar el claxon', 'Juan Reparte']);
+check('and is on the stop from then on', await until(async () => /nota rápida \| Portón azul, tocar el claxon/i.test(await panelText())), await panelText());
+await sleep(600);
+await shot(phone, '09-deliver-note');
+await phone.page.locator('.ent-nav__more').getByRole('button', { name: 'Cambiar la nota' }).click();
+await until(async () => await phone.sheet().locator('#ent-note').inputValue() === 'Portón azul, tocar el claxon');
+check('it says who wrote it', (await phone.sheet().innerText()).includes('La escribió Juan Reparte'));
+await phone.sheet().getByRole('button', { name: 'Borrar la nota' }).click();
+check('and can be taken away', await until(async () => !(await read('placeNotes/fB:b1')))
+  && await until(async () => !/nota rápida \| Portón/i.test(await panelText())));
+await sleep(600);
+
+// What the office wrote in a client's file reaches the stop that person eats at.
+const office2 = await open(site, { path: '/', viewport: { width: 1366, height: 768 }, gps: null });
+await panelIn(office2);
+const eva = await read('clients/c5');
+await seed({ 'clients/c5': { ...eva, notes: 'Dejar con el encargado, no en la puerta' } });
+today = await until(async () => { const found = await dayNow(); return found?.notes?.['fB:b1']?.length ? found : null; }, { ms: 20000 });
+same('a note written in a client\'s file goes out with the day\'s count, under that person\'s stop',
+  today?.notes, { 'fB:b1': [{ name: 'Eva Mora', text: 'Dejar con el encargado, no en la puerta' }] });
+check('and shows on the phone at that stop, as the office\'s',
+  await until(async () => /nota de la oficina \| Eva Mora: Dejar con el encargado, no en la puerta/i.test(await panelText())), await panelText());
+same('the phone cannot change it: the database refuses',
+  await phone.page.evaluate(async (day) => {
+    const fb = await import('/js/firebase.js');
+    try { await fb.updateDoc(fb.doc(fb.db, 'deliveryDays', `${day}_l1`), { notes: {} }); return 'ok'; } catch (error) { return error.code; }
+  }, DAY), 'permission-denied');
+await phone.page.locator('.ent-nav__panel .ent-onote').click();
+check('opened, it says where it is written and that it is not changed here',
+  await until(async () => (await phone.sheet().innerText()).includes('Desde aquí no se puede cambiar')));
+same('with nothing to type into', await phone.sheet().locator('textarea, input').count(), 0);
+await phone.sheet().locator('.sheet__head button').click();
+await sleep(500);
+await shot(phone, '10-deliver-office-note');
+// A note for today only, and then none at all.
+await seed({ 'clients/c5': { ...eva, notes: '', notaDelDia: 'Recoge su hermano', notaDelDiaOn: DAY } });
+check('a note for today is said as today\'s',
+  await until(async () => /Eva Mora: Hoy: Recoge su hermano/.test(await panelText()), { ms: 20000 }), await panelText());
+await seed({ 'clients/c5': eva });
+check('a note taken out of the file leaves the phone', await until(async () => !/nota de la oficina/i.test(await panelText()), { ms: 20000 }), await panelText());
+same('no errors on the panel that published them', office2.errors, []);
+await office2.close();
+
+/* ================================================================================== */
+section('Delivering: places nobody had saved');
+
+await phone.moveTo(WHERE['fB:b1'].lat, WHERE['fB:b1'].lng, 6);
+await until(async () => /llegaste/i.test(await panelText()));
+await go().click();
+await until(async () => /siguiente parada \| 3 de 4 \|.*Casa 2/i.test(await panelText()));
 
 // A stop nobody has stood at: whoever gets there saves it, permission or not.
 const farmNow = await read('farms/fA');
-const { a3: gone, ...restGeo } = farmNow.geo;
+const { a2: gone, ...restGeo } = farmNow.geo;
 await seed({ 'farms/fA': { ...farmNow, geo: restGeo } });
-check('a stop with no point says so', await until(async () => /Bloque Norte[^|]*\|[^|]*\| Sin punto/i.test(await phone.text())), await phone.text());
-await phone.moveTo(WHERE['fA:a3'].lat, WHERE['fA:a3'].lng, 9);
-await phone.page.locator('.ent-stop', { hasText: 'Bloque Norte' }).click();
-await phone.sheet().getByRole('button', { name: 'Guardar ubicación: estoy aquí' }).click();
+check('a stop with no point says so, and offers to save it',
+  await until(async () => /sin ubicación \|.*Casa 2.*Todavía no tiene ubicación guardada.*Guardar ubicación/i.test(await panelText())), await panelText());
+same('it is not on the map', await phone.page.locator('.ent-mark--next').count(), 0);
+await phone.moveTo(WHERE['fA:a2'].lat, WHERE['fA:a2'].lng, 9);
+await phone.page.locator('.ent-nav__more').getByRole('button', { name: 'Guardar ubicación' }).click();
 await until(async () => (await phone.sheet().innerText()).includes('±'));
-await shot(phone, '08-deliver-capture');
 await phone.sheet().getByRole('button', { name: 'Guardar este punto' }).click();
-const saved3 = await until(async () => { const found = await read('farms/fA'); return found?.geo?.a3 ? found : null; });
+const saved2 = await until(async () => { const found = await read('farms/fA'); return found?.geo?.a2 ? found : null; });
 same('the driver saves it from where they stand, under their name',
-  [saved3?.geo?.a3?.lat, saved3?.geo?.a3?.lng, saved3?.geo?.a3?.acc, saved3?.geo?.a3?.by], [42.0884, -82.6031, 9, 'Juan Reparte']);
-same('and nothing else about the farm moved', [saved3?.name, saved3?.locations?.length, saved3?.geo?.a1?.by], ['Mucci Farms', 4, ADMIN.name]);
+  [saved2?.geo?.a2?.lat, saved2?.geo?.a2?.lng, saved2?.geo?.a2?.acc, saved2?.geo?.a2?.by], [42.0719, -82.6217, 9, 'Juan Reparte']);
+same('and nothing else about the farm moved', [saved2?.name, saved2?.locations?.length, saved2?.geo?.a1?.by], ['Mucci Farms', 4, ADMIN.name]);
+check('and it is on the map at once', await until(async () => await phone.page.locator('.ent-mark--next').count() === 1));
 await sleep(600);
 
 // A house that was not on anybody's list.
 await phone.moveTo(42.0744, -82.6190, 7);
-await phone.page.getByRole('button', { name: 'Otra parada: farma o ubicación nueva' }).click();
+await phone.page.getByRole('button', { name: 'Todas las paradas' }).click();
+await phone.sheet().getByRole('button', { name: 'Otra parada: farma o ubicación nueva' }).click();
 await phone.sheet().locator('.ent-pick__row', { hasText: 'Mucci Farms' }).click();
 await phone.sheet().locator('#ent-newplace').fill('Casa 12');
 await phone.sheet().getByRole('button', { name: 'Agregar esta ubicación' }).click();
@@ -354,21 +518,28 @@ check('the driver adds a location found on the road, with its point',
 route = await until(async () => { const found = await read('routes/l1'); return found?.extra?.includes(`fA:${casa12?.id}`) ? found : null; });
 check('and it rides this route from now on', !!route, JSON.stringify((await read('routes/l1'))?.extra));
 await sleep(600);
-await shot(phone, '09-deliver-mid');
 
-// The rest, and done.
-for (const name of ['Campo Sur', 'Casa 2', 'Bloque Norte']) {
-  await until(async () => (await phone.page.locator('.ent-next').innerText()).includes(name));
-  await phone.page.locator('.ent-next').getByRole('button', { name: 'Entregado' }).click();
-}
-check('with every stop marked the screen says so',
-  await until(() => phone.says('Todas las paradas están marcadas')), await phone.text());
-await phone.page.getByRole('button', { name: 'Terminar la entrega', exact: true }).click();
-today = await until(async () => { const found = await read(`deliveryDays/${DAY}_l1`); return found?.finishedAt ? found : null; });
+// The last one, and done.
+await phone.moveTo(WHERE['fA:a2'].lat, WHERE['fA:a2'].lng, 6);
+await until(async () => /llegaste/i.test(await panelText()));
+await go().click();
+check('with every stop confirmed the screen says so, and the one button is "finish"',
+  await until(async () => /4 de 4 entregadas \| .*Todo entregado.*Terminar la entrega/i.test(await panelText())), await panelText());
+await shot(phone, '11-deliver-all-done');
+await sleep(1400);
+await go().click();
+today = await until(async () => { const found = await dayNow(); return found?.finishedAt ? found : null; });
 check('finishing closes the day\'s delivery', today && Object.keys(today.done).length === 4 && today.finishedAt >= today.startedAt,
   JSON.stringify(today));
 check('and goes back to the libreta, marked as delivered', await until(() => phone.says('Entregada hoy')), await phone.text());
-await shot(phone, '10-courier-done');
+await shot(phone, '12-courier-done');
+
+// Opened again: the road is on the phone, nobody is asked for it twice.
+await phone.page.getByRole('button', { name: 'Ver la entrega de hoy' }).click();
+check('the finished delivery can be looked at', await until(async () => /Entrega terminada/i.test(await panelText())), await panelText());
+same('all morning, nothing was asked of any routing server', phone.asked, []);
+await phone.page.getByRole('button', { name: 'Volver', exact: true }).first().click();
+await until(() => phone.says('Entregada hoy'));
 
 /* ================================================================================== */
 section('The wall: what a delivery phone cannot reach');
@@ -445,6 +616,53 @@ await phone.page.reload();
 check('a phone the office removed stops being a delivery phone',
   await until(() => phone.says('Esta cuenta no puede usar Entregas'), { ms: 15000 }), await phone.text());
 await phone.close();
+
+/* ================================================================================== */
+section('The road, once somebody has driven it');
+
+// Libreta 2: its one door of today has a point, and a van has already driven there from the kitchen.
+const farmC = await read('farms/fC');
+await seed({
+  'farms/fC': { ...farmC, geo: { c1: { ...WHERE['fC:c1'], acc: 6, at: Date.now() - 86400000, by: 'Lupe Cocina' } } },
+  'roadLegs/kitchen>fC:c1': {
+    from: 'kitchen', to: 'fC:c1', line: roadLine(WHERE.kitchen, WHERE['fC:c1']), m: 4930, s: 380,
+    at: Date.now() - 86400000, by: 'Lupe Cocina', day: '2026-12-01',
+  },
+});
+const second = await open(site, { path: '/entregas', gps: { ...WHERE.kitchen, acc: 5 } });
+await officeIn(second);
+await card(second, 'Libreta 2').getByRole('button', { name: 'Entregar', exact: true }).click();
+const secondPanel = async () => (await second.page.locator('.ent-nav__panel').innerText()).replace(/\s*\n\s*/g, ' | ');
+check('on any phone, any morning after, the stop comes with the distance by that road and the time it takes',
+  await until(async () => /siguiente parada \| 1 de 1 \| 4\.9 km · 6 min \| Del Lago \| Casa Azul/i.test(await secondPanel()), { ms: 12000 }), await secondPanel());
+const strokes = await roadsOn(second);
+check('the road is drawn solid, there and back, with no guide lines left',
+  strokes.some(([colour, dash]) => colour === '#f2700f' && !dash) && strokes.every(([, dash]) => !dash) && strokes.length === 3,
+  JSON.stringify(strokes));
+check('framed by itself: the van and the door both on the screen', await inView(second));
+await sleep(700);
+await shot(second, '13-learned-road');
+// Half-way along it.
+await second.moveTo(WHERE.kitchen.lat, WHERE['fC:c1'].lng, 6);
+check('along the way the distance left is counted along the road', await until(async () => /2\.[67] km · 3 min/.test(await secondPanel())), await secondPanel());
+// Off it, the screen says it is guessing.
+await second.moveTo(42.0450, -82.5500, 6);
+check('off that road the distance goes back to an estimate, with a dotted line to the door',
+  await until(async () => /≈ \d\.\d km/.test(await secondPanel()))
+  && await until(async () => (await second.page.locator('.leaflet-overlay-pane path[stroke-dasharray="2 11"]').count()) === 1), await secondPanel());
+check('the office looking at the map does not start anybody\'s delivery', !(await read(`deliveryDays/${DAY}_l2`))?.startedAt);
+
+// With no signal for the map's squares: everything but the picture of the streets.
+const dark = await open(site, { path: '/entregas', gps: { ...WHERE.kitchen, acc: 5 }, map: false });
+await officeIn(dark);
+await card(dark, 'Libreta 2').getByRole('button', { name: 'Entregar', exact: true }).click();
+check('with the streets\' picture not loading, the stop, its pin, the road and the button are all still there',
+  await until(async () => (await dark.page.locator('.ent-go').count()) === 1 && (await dark.page.locator('.ent-mark--next').count()) === 1
+    && (await roadsOn(dark)).length === 3, { ms: 12000 }), await dark.text());
+same('no errors on either', [second.errors, dark.errors], [[], []]);
+same('and still nothing asked of a routing server', [second.asked, dark.asked], [[], []]);
+await second.close();
+await dark.close();
 
 await closeBrowser();
 await site.close();

@@ -486,6 +486,33 @@ await check('a phone writes a ride whole, as the app does',
     kitchen: POINT, points: [{ key: 'fA:loc_a', ...POINT }], updatedAt: new Date(),
   }, { merge: true }), true);
 
+// Notes about a stop, between drivers.
+const NOTE = { key: 'fA:loc_a', farmId: 'fA', locationId: 'loc_a', text: 'Portón azul, tocar el claxon', at: 5, by: 'Juan' };
+await check('a phone writes a quick note about a stop', setDoc(doc(phone, 'placeNotes/fA:loc_a'), NOTE), true);
+await check('a phone reads the note of a stop', getDoc(doc(phone, 'placeNotes/fA:loc_a')), true);
+await check('a phone reads every stop\'s note at once', getDocs(collection(phone, 'placeNotes')), true);
+await check('another phone rewrites that note', setDoc(doc(as('phone2-uid', OTHER_PHONE), 'placeNotes/fA:loc_a'), { ...NOTE, text: 'Portón verde', by: 'Lupe' }), true);
+await check('a phone cannot file a note under another stop\'s name', setDoc(doc(phone, 'placeNotes/fA:loc_b'), NOTE), false);
+await check('a phone cannot put a field of its own on a note', setDoc(doc(phone, 'placeNotes/fA:loc_a'), { ...NOTE, pinned: true }), false);
+await check('a phone cannot write a note with no words', setDoc(doc(phone, 'placeNotes/fA:loc_a'), { ...NOTE, text: '' }), false);
+await check('a phone cannot write a note the size of a letter', setDoc(doc(phone, 'placeNotes/fA:loc_a'), { ...NOTE, text: 'x'.repeat(501) }), false);
+await check('a phone cannot write a note that is not words', setDoc(doc(phone, 'placeNotes/fA:loc_a'), { ...NOTE, text: 5 }), false);
+await check('the office writes a note about a stop', setDoc(doc(admin, 'placeNotes/fD:loc_d1'), { key: 'fD:loc_d1', text: 'Dejar en la oficina' }), true);
+await check('a phone erases a note', deleteDoc(doc(phone, 'placeNotes/fA:loc_a')), true);
+await check('a phone cannot change the office\'s notes on today\'s delivery',
+  updateDoc(doc(phone, 'deliveryDays/2026-12-08_l1'), { notes: { 'fA:loc_a': [{ name: 'x', text: 'y' }] } }), false);
+
+// The road a van drove, kept for the map.
+const LEG = { from: 'kitchen', to: 'fA:loc_a', line: '_p~iF~ps|U_ulLnnqC', m: 1200, s: 140, at: 5, by: 'Juan', day: '2026-12-08' };
+await check('a phone writes down the road it drove between two places', setDoc(doc(phone, 'roadLegs/kitchen>fA:loc_a'), LEG), true);
+await check('a phone reads the roads already driven', getDocs(collection(phone, 'roadLegs')), true);
+await check('a phone replaces a road with a better one', setDoc(doc(phone, 'roadLegs/kitchen>fA:loc_a'), { ...LEG, m: 1100 }), true);
+await check('a phone cannot file a road under another pair of places', setDoc(doc(phone, 'roadLegs/kitchen>fA:loc_b'), LEG), false);
+await check('a phone cannot put a field of its own on a road', setDoc(doc(phone, 'roadLegs/kitchen>fA:loc_a'), { ...LEG, toll: 5 }), false);
+await check('a phone cannot write a road with no line', setDoc(doc(phone, 'roadLegs/kitchen>fA:loc_a'), { ...LEG, line: '' }), false);
+await check('a phone cannot write a road the size of a book', setDoc(doc(phone, 'roadLegs/kitchen>fA:loc_a'), { ...LEG, line: 'x'.repeat(20001) }), false);
+await check('a phone cannot delete a road', deleteDoc(doc(phone, 'roadLegs/kitchen>fA:loc_a')), false);
+
 // The wall: nothing of the office.
 console.log('\n--- Entregas: the wall between a phone and the office ---------------');
 await check('a phone cannot list the clients', getDocs(collection(phone, 'clients')), false);
@@ -560,6 +587,17 @@ await check('the kitchen writes what goes to each stop',
   setDoc(doc(admin, 'deliveryDays/2026-12-08_l1'), { load: { 'fA:loc_a': { people: 3, plates: 5, bags: 1 } } }, { merge: true }), true);
 await check('the office reads every delivery day', getDocs(collection(admin, 'deliveryDays')), true);
 
+await check('the office reads the drivers\' notes', getDocs(collection(admin, 'placeNotes')), true);
+await check('the office erases a note', deleteDoc(doc(admin, 'placeNotes/fD:loc_d1')), true);
+await check('the kitchen writes the office\'s notes for a stop on today\'s delivery',
+  setDoc(doc(admin, 'deliveryDays/2026-12-08_l1'), { notes: { 'fA:loc_a': [{ name: 'Ana', text: 'Dejar con el encargado' }] } }, { merge: true }), true);
+
+await check('the office deletes a road that was learned wrong', deleteDoc(doc(admin, 'roadLegs/kitchen>fA:loc_a')), true);
+await check('a client cannot read the roads the vans drive', getDocs(collection(rafa, 'roadLegs')), false);
+await check('an account on no list cannot read the roads the vans drive', getDocs(collection(outsider, 'roadLegs')), false);
+await check('a client cannot read the drivers\' notes about their own house', getDoc(doc(rafa, 'placeNotes/fA:loc_a')), false);
+await check('a client cannot list the drivers\' notes', getDocs(collection(rafa, 'placeNotes')), false);
+await check('a client cannot write a note for the drivers', setDoc(doc(rafa, 'placeNotes/fA:loc_a'), { key: 'fA:loc_a', text: 'x' }), false);
 await check('a client cannot read the route', getDoc(doc(rafa, 'routes/l1')), false);
 await check('a client cannot read a delivery day', getDoc(doc(rafa, 'deliveryDays/2026-12-08_l1')), false);
 await check('a client cannot look up a courier', getDoc(doc(rafa, `couriers/${CODE}`)), false);
@@ -572,6 +610,8 @@ await check('an account on no list cannot list the farms', getDocs(collection(ou
 await check('an account on no list cannot look up a courier', getDoc(doc(outsider, `couriers/${CODE}`)), false);
 await check('an account on no list cannot put itself on the delivery list',
   setDoc(doc(outsider, `deliveryAccounts/${OUTSIDER}`), { email: OUTSIDER }), false);
+await check('an account on no list cannot read the drivers\' notes', getDocs(collection(outsider, 'placeNotes')), false);
+await check('anon cannot read the drivers\' notes', getDoc(doc(anon, 'placeNotes/fA:loc_a')), false);
 await check('anon cannot read the route', getDoc(doc(anon, 'routes/l1')), false);
 await check('anon cannot look up a courier', getDoc(doc(anon, `couriers/${CODE}`)), false);
 
@@ -580,6 +620,7 @@ await check('the office cuts a phone off', deleteDoc(doc(admin, `deliveryAccount
 await check('a phone that was cut off no longer lists the farms', getDocs(collection(phone, 'farms')), false);
 await check('a phone that was cut off no longer reads the route', getDoc(doc(phone, 'routes/l1')), false);
 await check('a phone that was cut off can no longer save a point', updateDoc(doc(phone, 'farms/fA'), { 'geo.loc_a': POINT }), false);
+await check('a phone that was cut off no longer reads or writes notes', setDoc(doc(phone, 'placeNotes/fA:loc_a'), NOTE), false);
 
 console.log('\n--- The first administrator ------------------------------------');
 

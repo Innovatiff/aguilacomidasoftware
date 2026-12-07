@@ -338,3 +338,205 @@ body[data-mode="delivery"] .sheet { max-width: 560px; }
   .ent-key { min-height: 56px; }
   .ent-pin__gap { min-height: 8px; }
 }
+
+/* ==========================================================================
+   Entregar: the map, and the stop in hand under it.
+
+   Two things on the screen and nothing else. The map takes whatever the panel
+   leaves; the panel is only as tall as what it has to say, and ends in the
+   one button the thumb is there for.
+   ========================================================================== */
+
+.ent-nav { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+
+/* Its own stacking order, so nothing of the map's can ever sit over a sheet. */
+.ent-nav__mapwrap { position: relative; flex: 1 1 0; min-height: 150px; isolation: isolate; background: var(--ink-150); }
+.ent-nav__map { position: absolute; inset: 0; }
+.ent-nav__map.leaflet-container { font: inherit; background: var(--ink-150); }
+.ent-nav__map .leaflet-control-attribution {
+  font-size: 10px; line-height: 1.5; padding: 0 6px; color: var(--ink-600);
+  background: rgba(255, 255, 255, .78); border-radius: 0 6px 0 0;
+}
+.ent-nav__map .leaflet-control-attribution a { color: inherit; }
+/* The panel's rounded top comes up over the last 16px of the map: whatever
+   sits at the map's foot — the credit, above all — stands clear of it. */
+.ent-nav__map .leaflet-bottom { bottom: 16px; }
+
+/* "Back to where I am", once somebody has moved the map by hand. */
+.ent-nav__locate {
+  position: absolute; right: var(--s3); bottom: calc(var(--s3) + 16px); z-index: 1100;
+  display: grid; place-items: center; width: 52px; height: 52px;
+  border-radius: var(--r-full); background: var(--surface); color: #1a73e8;
+  box-shadow: 0 2px 10px rgba(20, 23, 27, .28);
+}
+.ent-nav__locate svg { width: 26px; height: 26px; }
+.ent-nav__locate:active { background: var(--ink-50); }
+.ent-nav__locate[hidden] { display: none; }
+
+/* The phone will not say where it is. */
+.ent-nav__gps {
+  position: absolute; left: 50%; top: var(--s3); transform: translateX(-50%); z-index: 1100;
+  padding: 7px 14px; border-radius: var(--r-full);
+  background: var(--ink-800); color: #fff; font-size: var(--fs-sm); font-weight: 650;
+  box-shadow: 0 2px 10px rgba(20, 23, 27, .28); white-space: nowrap;
+}
+.ent-nav__gps[hidden] { display: none; }
+
+/* --- The marks on the map: the stops and the kitchen ------------------------
+   (`ent-mark`, not `ent-pin`: that name is the keypad screen's.) */
+
+.ent-markbox { background: none; border: 0; }
+.ent-mark {
+  display: grid; place-items: center; width: 100%; height: 100%;
+  border-radius: var(--r-full); border: 2.5px solid #fff;
+  background: var(--ink-800); color: #fff;
+  font: 750 14px/1 var(--font); font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px rgba(20, 23, 27, .4);
+}
+.ent-mark--next {
+  background: var(--brand-500); font-size: 20px; border-width: 3px;
+  box-shadow: 0 0 0 6px rgba(242, 112, 15, .22), 0 3px 10px rgba(20, 23, 27, .45);
+}
+.ent-mark--done { background: var(--ok-500); border-width: 2px; opacity: .92; }
+.ent-mark--done svg { width: 14px; height: 14px; }
+.ent-mark--home { border-radius: 8px; background: #fff; color: var(--ink-800); border-color: var(--ink-800); font-size: 14px; }
+
+/* The van: a blue dot, and — while it moves — the way it is going. */
+.ent-van { position: relative; display: block; width: 100%; height: 100%; }
+.ent-van__dot {
+  position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px;
+  border-radius: var(--r-full); background: #1a73e8; border: 3.5px solid #fff;
+  box-shadow: 0 1px 6px rgba(20, 23, 27, .5);
+}
+.ent-van__dir {
+  position: absolute; inset: 0; opacity: 0; transition: opacity .3s;
+  transform-origin: 50% 50%;
+}
+.ent-van__dir::before {
+  content: ""; position: absolute; left: 50%; top: -2px; margin-left: -8px;
+  border: 8px solid transparent; border-bottom: 13px solid #1a73e8; border-top: 0;
+  filter: drop-shadow(0 0 1px #fff);
+}
+
+/* --- The panel ------------------------------------------------------------ */
+
+.ent-nav__panel {
+  position: relative; z-index: 1; flex: none;
+  display: flex; flex-direction: column; gap: var(--s2);
+  max-height: 64%; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+  margin-top: -16px; padding: var(--s3) var(--s4) calc(var(--s3) + var(--safe-bottom));
+  background: var(--surface); border-radius: 20px 20px 0 0;
+  box-shadow: 0 -6px 22px rgba(20, 23, 27, .16);
+}
+.ent-nav__panel .loading { padding: var(--s6) 0; }
+
+.ent-nav__bar { display: flex; flex-direction: column; gap: 6px; }
+.ent-nav__barline { height: 6px; border-radius: var(--r-full); background: var(--ink-150); overflow: hidden; }
+.ent-nav__barline span { display: block; height: 100%; border-radius: var(--r-full); background: var(--ok-500); transition: width 320ms var(--ease); }
+.ent-nav__count { display: flex; justify-content: space-between; gap: var(--s3); font-size: var(--fs-sm); color: var(--text-soft); }
+.ent-nav__count strong { color: var(--text); font-weight: 650; }
+
+/* One height whatever it says, so the map does not jump when "850 m" becomes "Llegaste". */
+.ent-nav__top { display: flex; align-items: center; gap: var(--s2); min-height: 32px; }
+.ent-nav__tag { font-size: var(--fs-xs); font-weight: 750; letter-spacing: .07em; text-transform: uppercase; color: var(--brand-700); }
+.ent-nav__of { font-size: var(--fs-sm); font-weight: 600; color: var(--text-soft); }
+.ent-nav__far { margin-left: auto; font-size: var(--fs-md); font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ent-nav__farm { font-size: var(--fs-base); font-weight: 600; color: var(--text-soft); margin-bottom: -6px; }
+.ent-nav__place { font-size: 1.75rem; font-weight: 750; letter-spacing: -.03em; line-height: 1.12; overflow-wrap: anywhere; }
+
+/* At the door: the panel says so, in the colour of "done". */
+.ent-nav__panel.is-here .ent-nav__far {
+  padding: 3px 12px; border-radius: var(--r-full); background: var(--ok-500); color: #fff; font-size: var(--fs-base);
+}
+
+/* What to leave: the bags first, because the bags are what is carried to the door. */
+.ent-nav__qty { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--s2); }
+.ent-nav__qty span {
+  display: inline-flex; align-items: baseline; gap: 6px;
+  padding: 6px 12px; border-radius: var(--r-md); background: var(--ink-50);
+  font-size: var(--fs-sm); font-weight: 600; color: var(--text-soft);
+}
+.ent-nav__qty strong { font-size: var(--fs-lg); font-weight: 750; color: var(--text); }
+.ent-nav__qty .ent-nav__bags { background: var(--ink-800); color: rgba(255, 255, 255, .82); font-size: var(--fs-base); }
+.ent-nav__qty .ent-nav__bags strong { font-size: 1.5rem; color: #fff; }
+.ent-nav__nocount { margin: 0; font-size: var(--fs-sm); line-height: 1.4; color: var(--text-soft); }
+
+/* The office's note: grey, with a lock — it is read here, not written. */
+.ent-onote {
+  display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left;
+  padding: var(--s2) var(--s3); border-radius: var(--r-md);
+  background: var(--ink-50); border: 1px solid var(--border); color: var(--text);
+}
+.ent-onote__head, .ent-qnote__head {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; color: var(--text-soft);
+}
+.ent-onote__head svg, .ent-qnote__head svg { width: 13px; height: 13px; }
+.ent-onote__body { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.ent-onote__line { display: block; font-size: var(--fs-base); line-height: 1.35; overflow-wrap: anywhere; }
+.ent-onote__line strong { font-weight: 700; }
+.ent-onote__today { font-weight: 650; color: var(--brand-700); }
+.ent-onote--whole { gap: var(--s2); }
+.ent-onote--whole .ent-onote__line { font-size: var(--fs-md); line-height: 1.45; }
+.ent-locked { display: flex; gap: var(--s2); align-items: flex-start; margin: 0; font-size: var(--fs-sm); line-height: 1.5; color: var(--text-soft); }
+.ent-locked svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+
+/* The drivers' own note: the yellow of a note stuck on the dashboard. */
+.ent-qnote {
+  display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left;
+  padding: var(--s2) var(--s3); border-radius: var(--r-md);
+  background: #fff7d6; border: 1px solid #f0dc8a; color: var(--text);
+}
+.ent-qnote__head { color: #8a6a00; }
+.ent-qnote__text {
+  font-size: var(--fs-base); line-height: 1.35; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.ent-qnote:active, .ent-onote:active { filter: brightness(.97); }
+
+/* The one button. */
+.ent-go {
+  min-height: 68px; margin-top: 2px; border-radius: 18px;
+  font-size: 1.3125rem; font-weight: 750; letter-spacing: -.01em;
+  box-shadow: var(--sh-brand);
+}
+.ent-go svg { width: 26px; height: 26px; stroke-width: 2.6; }
+/* Resting a moment after a stop was confirmed: the next one is not confirmed by the same tap. */
+.ent-nav__panel.is-resting .ent-go { opacity: .55; }
+
+/* And the two small ones under it. */
+.ent-nav__more { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+.ent-nav__more .btn { min-height: 46px; text-decoration: none; }
+
+/* Just confirmed, and the way to take it back. */
+.ent-nav__undo {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s3);
+  padding: 6px 6px 6px var(--s3); border-radius: var(--r-md);
+  background: var(--ok-50); color: var(--ok-600); font-size: var(--fs-sm); font-weight: 650;
+}
+.ent-nav__undone { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ent-nav__undone svg { flex: none; width: 16px; height: 16px; }
+.ent-nav__undo button {
+  flex: none; padding: 7px 12px; border-radius: var(--r-sm);
+  background: var(--surface); color: var(--text); font-weight: 700; border: 1px solid var(--border);
+}
+
+.ent-nav__alldone { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) 0; }
+.ent-nav__doneico {
+  flex: none; display: grid; place-items: center; width: 52px; height: 52px;
+  border-radius: var(--r-full); background: var(--ok-500); color: #fff;
+}
+.ent-nav__doneico svg { width: 28px; height: 28px; stroke-width: 2.6; }
+.ent-nav__alldone .ent-nav__farm { margin: 2px 0 0; }
+
+/* With the map open, a toast goes over the map: never over the button. */
+body.ent-mapping .toasts {
+  top: calc(var(--topbar-h) + var(--safe-top) + var(--s3)); bottom: auto;
+}
+
+/* A short phone: the house's name gives a little, the button does not. */
+@media (max-height: 640px) {
+  .ent-nav__place { font-size: 1.5rem; }
+  .ent-go { min-height: 60px; }
+  .ent-nav__panel { max-height: 68%; }
+}

@@ -1,54 +1,81 @@
 /**
- * «Entregar» — the libreta's stops, in the order of the route, one after
- * another.
+ * «Entregar» — the map, and one thing to do under it.
  *
- * What a driver needs at each of them is short, and it is all on one card:
- * which house is next, what to carry to its door — the bags, as the kitchen
- * counted them this morning — a button that opens the phone's map on the
- * exact point, and a button to say it was handed over.
+ * The top of the screen is the road: the streets, the line to drive, every
+ * stop of the libreta with its number, and the van where the phone says it
+ * is. The bottom is the stop in hand: which house, what to leave at its door
+ * — the bags, as the kitchen counted them this morning — what the office and
+ * the other drivers wrote down about it, and one big button: «Confirmar
+ * entrega». Pressing it writes the stop down with the time and where the
+ * phone was, and the next stop comes up by itself.
  *
- * The point matters more than anything else on this screen. The addresses out
- * here do not go into a map; a pin taken at the door does. A stop nobody has
- * stood at yet says so, and whoever arrives there first saves it — after that
- * every driver, on any morning, is taken to the door.
+ * That is the whole of it on purpose. Somebody driving looks at this for a
+ * second at a time; everything that is not the next door — the list of every
+ * stop, a stop taken out of order, a house nobody had on the list — is one
+ * tap away, behind the button at the top.
  *
- * Marking a stop writes it down with the time of the tap, and that is the
- * office's answer to "did the food get to Casa 3, and when?". With no signal
- * the mark stays on the phone and goes up by itself.
+ * The point matters more than anything else here. The addresses out there do
+ * not go into a map; a pin taken at the door does. A stop nobody has stood at
+ * yet says so, and whoever arrives there first saves it.
+ *
+ * **The line on the map is where a van has been.** Nobody is asked for
+ * directions: the first time a stretch is driven the map shows a dotted guide
+ * to the next door, the phone keeps the trail of the way it came (trail.js),
+ * and from then on that trail is the road drawn there — the farm's own lane
+ * included, which no map has.
+ *
+ * With no signal it still works: the roads already learned are on the phone,
+ * the squares of map already seen are kept (sw.js), and a stop marked stays
+ * on the phone until it can go up.
  */
 
-import { h } from '../../lib/dom.js';
+import { h, mount } from '../../lib/dom.js';
 import { icon } from '../../lib/icons.js';
-import { button, alert, badge } from '../../ui/kit.js';
+import { button, asyncButton, alert, badge, textarea } from '../../ui/kit.js';
 import { sheet, confirm, toastOk, toastBad } from '../../ui/overlay.js';
-import { frame, goBack, calm } from '../frame.js';
+import { frame, barButton, goBack, calm } from '../frame.js';
 import {
-  live, subscribe, isReady, lineById, watchLine, dayStops, carrying, sumLoad, deliveryRulesMissing,
+  live, subscribe, isReady, lineById, watchLine, dayStops, carrying, sumLoad,
+  deliveryRulesMissing, notesRulesMissing, kitchenPoint, routeOf,
 } from '../state.js';
-import { me, canRoute } from '../session.js';
+import { me, canRoute, author } from '../session.js';
 import { saveStopPoint, addOtherStop, stopTitle } from '../actions.js';
-import { quickFix } from '../gps.js';
+import { followGps, gpsMessage } from '../gps.js';
+import { keepAwake } from '../awake.js';
+import { createMap } from '../map.js';
+import { createTrail } from '../trail.js';
 import {
-  startDelivery, markDelivered, unmarkDelivered, noteDeliveredAt, finishDelivery,
+  startDelivery, markDelivered, unmarkDelivered, finishDelivery, savePlaceNote, saveRoadLeg,
 } from '../../data/delivery.js';
-import { errorText } from '../../firebase.js';
-import { directionsUrl, pinUrl } from '../../lib/route.js';
-import { formatTime } from '../../lib/dates.js';
+import { errorText, saved } from '../../firebase.js';
+import {
+  directionsUrl, straight, alongPath, driveChain, knownLegs, checkedLeg, legId, distanceWords, isPoint,
+  DETOUR, ROAD_SPEED, NOTE_MAX,
+} from '../../lib/route.js';
+import { driveWords } from '../../ui/route-plan.js';
+import { formatTime, formatDayShort, dayOf } from '../../lib/dates.js';
 import { t } from '../../lib/i18n.js';
 
-/** Whether the phone already lets this app see where it is — never asked for here. */
-async function gpsAllowed() {
-  try {
-    return (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted';
-  } catch {
-    return false;
-  }
-}
+/** Metres. Within this of the saved point the van is at the stop. */
+const HERE = 45;
+/** Past this from the road it is shown, the van has taken another one. */
+const OFF_ROAD = 220;
+/** Within this of the kitchen's point, the van is at the kitchen. */
+const AT_KITCHEN = 70;
+/** Confirming a stop from further than this is asked about: usually the wrong row. */
+const FAR = 400;
+/** Away from the kitchen by this much, the delivery has started. */
+const LEFT_KITCHEN = 300;
+/**
+ * After a stop is confirmed the button rests this long. The next stop comes
+ * up under the same thumb, and a second tap meant for the first would
+ * otherwise confirm a house nobody has been to.
+ */
+const REST = 1300;
 
-/** "3 bolsas · 10 personas · 14 comidas", or what is known when the kitchen has not counted. */
+/** "3 bolsas · 10 personas · 14 comidas". */
 function loadWords(load) {
-  if (load === undefined) return '';
-  if (!load) return t('Hoy no lleva pedido');
+  if (!load) return '';
   return [
     load.bags === 1 ? t('1 bolsa') : t('{n} bolsas', { n: load.bags }),
     load.people === 1 ? t('1 persona') : t('{n} personas', { n: load.people }),
@@ -56,33 +83,180 @@ function loadWords(load) {
   ].join(' · ');
 }
 
+/** What the office wrote for the people of a stop, one line a person. */
+const officeLines = (stop) => (stop.office || []).map((one) => h('span.ent-onote__line',
+  one.name ? h('strong', `${one.name}: `) : null,
+  one.text || '',
+  one.today ? h('span.ent-onote__today', `${one.text ? ' · ' : ''}${t('Hoy: {note}', { note: one.today })}`) : null));
+
 /** @param {object} params `{ lineId }` */
 export function viewDeliver({ lineId }) {
   watchLine(lineId);
   const line = () => lineById(lineId) || { id: lineId, name: '' };
   const who = () => ({ name: me.name, packerId: me.courier?.packerId || '' });
 
-  /* --- Doing -------------------------------------------------------------------- */
+  /* --- What is on the screen for as long as it is open ----------------------------- */
+
+  const mapHost = h('div.ent-nav__map');
+  const gpsPill = h('button.ent-nav__gps', { type: 'button', hidden: true });
+  const locate = h('button.ent-nav__locate', {
+    type: 'button', hidden: true, 'aria-label': t('Volver a mi ubicación'), title: t('Volver a mi ubicación'),
+  }, icon('target'));
+  const panel = h('div.ent-nav__panel');
+  const root = h('div.ent-nav', h('div.ent-nav__mapwrap', mapHost, gpsPill, locate), panel);
+
+  frame({
+    title: t('Entregar'),
+    subtitle: line().name,
+    back: true,
+    actions: [barButton('list', { label: t('Todas las paradas'), onClick: () => openList() })],
+    body: root,
+  });
+
+  // While this screen is open, messages come up over the map, not over the button.
+  document.body.classList.add('ent-mapping');
+
+  let following = true;       // the map keeps the van and the stop in view by itself
+  let picked = '';            // a stop chosen out of its order
+  let fix = null;             // where the phone last said it was
+  let gpsProblem = null;
+  let framedAt = null;        // where the van was when the map last moved to it
+  let framedFor = '';         // …and for which stop
+  let lastDone = null;        // { key, title } — the stop just confirmed, for «Deshacer»
+  let undoTimer = null;
+  let started = false;        // this phone already said "the van has left"
+  let listDraw = null;        // the open list, to keep it in step with what arrives
+  let restUntil = 0;          // the big button does not answer before this
+  let restTimer = null;
+  let alive = true;
+  const trail = createTrail();    // where the van has been since the last place it stopped at
+
+  const map = createMap(mapHost, {
+    center: kitchenPoint(),
+    onPick: (key) => {
+      const stop = now().mine.find((one) => one.key === key);
+      if (stop) openStop(stop);
+    },
+    onUserMove: () => { following = false; locate.hidden = false; },
+    // The panel changed height: what the map was showing is framed again.
+    onResize: () => { if (following && isReady()) { framedAt = null; reframe(true); } },
+  });
+  locate.onclick = () => { following = true; locate.hidden = true; framedAt = null; reframe(true); };
+  gpsPill.onclick = () => { if (gpsProblem) toastBad(gpsMessage(gpsProblem)); };
+
+  /* --- Read off the data ----------------------------------------------------------- */
+
+  /** Today, as this screen needs it. */
+  function now() {
+    const { stops, counted, day } = dayStops(lineId);
+    const mine = carrying(stops);
+    const numberOf = new Map(mine.map((stop, i) => [stop.key, i + 1]));
+    const todo = mine.filter((stop) => !stop.done);
+    const done = mine.filter((stop) => stop.done);
+    const target = todo.find((stop) => stop.key === picked) || todo[0] || null;
+    return {
+      stops, counted, day, mine, numberOf, todo, done, target,
+    };
+  }
+
+  /** Today's drive as a chain of places, and the road somebody already drove between each two. */
+  function drive(state = now()) {
+    const chain = driveChain(state.mine, kitchenPoint(), routeOf(lineId)?.roundTrip !== false);
+    return { chain, ...knownLegs(chain, live.roadLegs) };
+  }
+
+  /** The road that arrives at a stop — or null when nobody has driven it yet. */
+  function legInto(road, key) {
+    const at = road.chain.findIndex((place, i) => i > 0 && place.key === key);
+    return at > 0 ? road.legs[at - 1] : null;
+  }
+
+  /**
+   * The known road to the stop in hand, and where the van is along it — `on`
+   * is null with no GPS. Null altogether when there is no such road, or the
+   * van is not on it: it came from somewhere else, or took another way.
+   */
+  function roadTo(target, road) {
+    if (!target?.point) return null;
+    const known = legInto(road, target.key);
+    if (!known) return null;
+    if (!fix) return { leg: known, on: null };
+    const on = alongPath(known.path, fix);
+    return on && on.off <= OFF_ROAD ? { leg: known, on } : null;
+  }
+
+  /** Where a place of the drive is: the kitchen, or a stop of today. */
+  function pointOfPlace(key, state = now()) {
+    if (key === 'kitchen') return kitchenPoint();
+    return state.stops.find((stop) => stop.key === key)?.point || null;
+  }
+
+  /**
+   * The van is at a place. If the trail since the last one makes a road, it
+   * is written down — the first time, or when it is clearly shorter than the
+   * one already there: somebody found a better way.
+   */
+  function arrivedAt(key, point, reading) {
+    const leg = trail.arrive(key, point, reading);
+    if (!leg) return;
+    const had = checkedLeg(live.roadLegs[legId(leg.from, leg.to)], pointOfPlace(leg.from), point);
+    if (had && leg.m >= had.m * 0.9) return;
+    saveRoadLeg(leg, author(), live.day).catch(() => { /* learned another day */ });
+  }
+
+  /* --- Doing ------------------------------------------------------------------------- */
 
   const complain = (error) => toastBad(errorText(error));
 
-  function start() {
-    startDelivery(live.day, line(), who()).catch(complain);
+  /** The phone's position, when it is fresh enough to say where a tap happened. */
+  const whereNow = () => (fix && Date.now() - fix.at < 20000 ? fix : null);
+  /** …and fresh enough to start a careful reading from: the van may still have been rolling. */
+  const justNow = () => (fix && Date.now() - fix.at < 6000 ? fix : null);
+
+  function begin() {
+    if (started) return;
+    started = true;
+    startDelivery(live.day, line(), who()).catch(() => { started = false; });
   }
 
-  function deliver(stop) {
-    const { day } = dayStops(lineId);
-    if (!day?.startedAt) startDelivery(live.day, line(), who()).catch(() => {});
-    markDelivered(live.day, line(), stop.key, me.name).catch(complain);
-    // Where the phone was, added quietly — and only when the phone already
-    // lets this app see it: a permission question popping up over "Entregado"
-    // at every door would be worse than not knowing.
-    gpsAllowed().then((allowed) => (allowed ? quickFix() : null)).then((fix) => {
-      if (fix) noteDeliveredAt(live.day, line(), stop.key, fix).catch(() => {});
-    });
+  async function confirmDrop(stop) {
+    if (Date.now() < restUntil) return;
+    const here = whereNow();
+    if (here && stop.point && here.acc <= 100) {
+      const away = straight(here, stop.point);
+      if (away > FAR) {
+        const sure = await confirm({
+          title: t('¿Confirmar desde aquí?'),
+          message: t('Estás a {far} de {name}. Si ya dejaste la comida ahí, confírmalo; si tocaste por error, no.', {
+            far: distanceWords(away), name: stopTitle(stop),
+          }),
+          confirmLabel: t('Sí, ya se entregó'), cancelLabel: t('No'),
+        });
+        if (!sure) return;
+      }
+    }
+    if (!now().day?.startedAt) begin();
+    markDelivered(live.day, line(), stop.key, me.name, here).catch(complain);
+    // The way here is the road to this door from now on, and the next one starts here.
+    if (stop.point) arrivedAt(stop.key, stop.point, here);
+    try { navigator.vibrate?.(60); } catch { /* a phone that does not buzz */ }
+
+    // On to the next one: the stop in hand is whatever comes first now.
+    picked = '';
+    following = true;
+    locate.hidden = true;
+    framedAt = null;
+    lastDone = { key: stop.key, title: stopTitle(stop) };
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(() => { lastDone = null; if (alive) paint(); }, 9000);
+    restUntil = Date.now() + REST;
+    clearTimeout(restTimer);
+    restTimer = setTimeout(() => { if (alive) panel.classList.remove('is-resting'); }, REST);
+    panel.classList.add('is-resting');
   }
 
   function undo(stop) {
+    if (lastDone?.key === stop.key) lastDone = null;
     unmarkDelivered(live.day, line(), stop.key).catch(complain);
   }
 
@@ -99,180 +273,439 @@ export function viewDeliver({ lineId }) {
     goBack();
   }
 
-  async function otherStop() {
-    await addOtherStop(lineId);
+  function goTo(stop) {
+    picked = stop.key;
+    following = true;
+    locate.hidden = true;
+    framedAt = null;
+    paint();
   }
 
-  /** Everything that can be done to one stop, for the ones that are not the next. */
-  function stopSheet(stop, number) {
+  /* --- Sheets: everything that is not the next door ----------------------------------- */
+
+  /** What the office wrote, whole. Read here, changed only in the office. */
+  function openOffice(stop) {
+    return sheet({
+      title: t('Nota de la oficina'),
+      build: () => h('div.stack.stack-4',
+        h('p.t-sm.c-soft', stopTitle(stop)),
+        h('div.ent-onote.ent-onote--whole', officeLines(stop)),
+        h('p.ent-locked', icon('lock'),
+          h('span', t('La escribe la oficina en la ficha de cada cliente. Desde aquí no se puede cambiar.')))),
+    });
+  }
+
+  /** The drivers' own note about a stop: read, written, or taken away. */
+  function openNote(stop) {
+    if (notesRulesMissing()) {
+      return sheet({
+        title: t('Nota rápida'),
+        build: () => alert(t('Para usar las notas rápidas falta publicar las reglas nuevas en Firebase. Se hace desde el panel, en Entregas.'), 'warn'),
+      });
+    }
+    const box = textarea({
+      value: stop.note?.text || '', rows: 4, maxlength: NOTE_MAX, id: 'ent-note',
+      placeholder: t('Portón azul, tocar el claxon, dejar con el encargado…'),
+    });
+    const write = async (text, close, said) => {
+      try {
+        await saved(savePlaceNote(stop, text, author()));
+        close(true);
+        toastOk(said);
+      } catch (error) { toastBad(errorText(error)); }
+    };
+    return sheet({
+      title: t('Nota rápida'),
+      build: (close) => h('div.stack.stack-4',
+        h('p.t-sm.c-soft', { style: { lineHeight: '1.5' } },
+          t('Para {name}. La ven todos los que entregan, en cualquier teléfono.', { name: stopTitle(stop) })),
+        box,
+        stop.note?.at
+          ? h('p.t-xs.c-faint', t('La escribió {by} el {day}.', {
+              by: stop.note.by || t('alguien'), day: formatDayShort(dayOf(stop.note.at)),
+            }))
+          : null,
+        asyncButton(t('Guardar la nota'), {
+          variant: 'primary', size: 'lg', block: true, icon: 'check',
+          onClick: () => write(box.value, close, box.value.trim() ? t('Nota guardada') : t('Nota borrada')),
+        }),
+        stop.note
+          ? asyncButton(t('Borrar la nota'), {
+              variant: 'ghost', block: true, onClick: () => write('', close, t('Nota borrada')),
+            })
+          : null),
+    });
+  }
+
+  /** One stop: go to it now, confirm it, take it back, its notes, its point. */
+  function openStop(stop) {
+    const state = now();
+    const number = state.numberOf.get(stop.key) || 0;
+    const isTarget = state.target?.key === stop.key;
     return sheet({
       title: stopTitle(stop),
       build: (close) => h('div.stack.stack-3',
-        h('p.t-sm.c-soft', [number ? t('Parada {n}', { n: number }) : '', loadWords(stop.load)].filter(Boolean).join(' · ')),
+        h('p.t-sm.c-soft', [number ? t('Parada {n}', { n: number }) : '',
+          stop.load ? loadWords(stop.load) : (stop.load === null ? t('Hoy no lleva pedido') : '')].filter(Boolean).join(' · ')),
         stop.done
           ? alert(t('Entregada a las {time}{by}.', {
               time: formatTime(stop.done.at), by: stop.done.by ? ` · ${stop.done.by}` : '',
             }), 'ok')
           : null,
-        stop.point
-          ? h('a.btn.btn--soft.btn--block.btn--lg', {
-              href: directionsUrl(stop.point), target: '_blank', rel: 'noopener noreferrer',
-            }, icon('route'), t('Ir: abrir el mapa'))
-          : alert(t('Esta parada todavía no tiene ubicación guardada. Cuando llegues, guárdala.'), 'warn'),
+        stop.office?.length
+          ? h('div.ent-onote.ent-onote--whole', h('span.ent-onote__head', icon('lock'), t('Nota de la oficina')), officeLines(stop))
+          : null,
+        stop.note
+          ? h('button.ent-qnote', { type: 'button', onclick: () => { close(); openNote(stop); } },
+              h('span.ent-qnote__head', icon('note'), t('Nota rápida')),
+              h('span.ent-qnote__text', stop.note.text))
+          : null,
+
+        !stop.done && !isTarget && stop.load !== null
+          ? button(t('Ir a esta parada ahora'), {
+              variant: 'primary', block: true, size: 'lg', icon: 'route', onClick: () => { close(); goTo(stop); },
+            })
+          : null,
         stop.done
           ? button(t('Deshacer: no se entregó'), {
               variant: 'ghost', block: true, icon: 'refresh', onClick: () => { close(); undo(stop); },
             })
-          : button(t('Entregado'), {
-              variant: 'primary', block: true, size: 'lg', icon: 'check', onClick: () => { close(); deliver(stop); },
-            }),
+          : (stop.load !== null
+            ? button(t('Confirmar entrega'), {
+                variant: isTarget ? 'primary' : 'soft', block: true, size: 'lg', icon: 'check',
+                onClick: () => { close(); confirmDrop(stop); },
+              })
+            : null),
+        stop.note ? null : button(t('Nota rápida'), {
+          variant: 'ghost', block: true, icon: 'note', onClick: () => { close(); openNote(stop); },
+        }),
+        stop.point
+          ? h('a.btn.btn--ghost.btn--block', {
+              href: directionsUrl(stop.point), target: '_blank', rel: 'noopener noreferrer',
+            }, icon('globe'), t('Abrir en Google Maps'))
+          : alert(t('Esta parada todavía no tiene ubicación guardada. Cuando llegues, guárdala.'), 'warn'),
         !stop.point || canRoute()
           ? button(stop.point ? t('Corregir la ubicación: estoy aquí') : t('Guardar ubicación: estoy aquí'), {
               variant: stop.point ? 'ghost' : 'soft', block: true, icon: 'pin',
-              onClick: () => { close(); saveStopPoint(stop); },
+              onClick: () => { close(); saveStopPoint(stop, { first: justNow() }); },
             })
-          : null,
-        stop.point
-          ? h('a.ent-link', { href: pinUrl(stop.point), target: '_blank', rel: 'noopener noreferrer' },
-              icon('globe'), t('Ver el punto en el mapa'))
           : null),
     });
   }
 
-  /* --- Drawing -------------------------------------------------------------------- */
+  /** Every stop of today: what is left, what was handed over, what carries nothing. */
+  function openList() {
+    const body = h('div.stack.stack-4');
+    let shut = () => {};
+    const row = (stop, number, cls = '') => h(`button.ent-stop${cls}`, {
+      type: 'button', onclick: () => { shut(); openStop(stop); },
+    },
+    h(`span.ent-stop__n${stop.done ? '.ent-stop__n--ok' : ''}`, stop.done ? icon('check') : String(number || '·')),
+    h('span.ent-stop__what',
+      h('span.ent-stop__farm', stop.farm.name),
+      h('span.ent-stop__place', stop.place.name || t('Sin ubicación')),
+      stop.load ? h('span.ent-stop__load', loadWords(stop.load)) : null),
+    stop.done
+      ? h('span.ent-stop__meta', formatTime(stop.done.at))
+      : (stop.point ? icon('chevronR') : badge(t('Sin punto'), 'warn')));
 
-  function nextCard(stop, number, total) {
-    return h('div.ent-next',
-      h('div.ent-next__top',
-        h('span.ent-next__tag', t('Siguiente parada')),
-        h('span.ent-next__of', t('{n} de {total}', { n: number, total }))),
-      h('div.ent-next__farm', stop.farm.name),
-      h('div.ent-next__place', stop.place.name || t('Sin ubicación')),
-      stop.load
-        ? h('div.ent-next__load',
-            h('span', h('strong', String(stop.load.bags)), stop.load.bags === 1 ? t('bolsa') : t('bolsas')),
-            h('span', h('strong', String(stop.load.people)), stop.load.people === 1 ? t('persona') : t('personas')),
-            h('span', h('strong', String(stop.load.plates)), stop.load.plates === 1 ? t('comida') : t('comidas')))
-        : null,
-      stop.point
-        ? null
-        : h('div.ent-next__nopoint',
-            alert(t('Todavía no tiene ubicación guardada. Cuando llegues, guárdala: la próxima vez el mapa te trae directo.'), 'warn'),
-            button(t('Guardar ubicación: estoy aquí'), {
-              variant: 'soft', block: true, icon: 'pin', onClick: () => saveStopPoint(stop),
-            })),
-      h('div.ent-next__go',
-        stop.point
-          ? h('a.btn.btn--dark.btn--lg', {
-              href: directionsUrl(stop.point), target: '_blank', rel: 'noopener noreferrer',
-            }, icon('route'), t('Ir'))
+    const draw = () => {
+      const state = now();
+      const done = [...state.done].sort((a, b) => (a.done.at || 0) - (b.done.at || 0));
+      const off = state.counted ? state.stops.filter((stop) => stop.load === null) : [];
+      mount(body,
+        state.todo.length
+          ? h('div.stack.stack-2',
+              h('div.ent-h', t('Por entregar'), h('span.ent-h__n', String(state.todo.length))),
+              h('div.ent-list', state.todo.map((stop) => row(stop, state.numberOf.get(stop.key)))))
           : null,
-        button(t('Entregado'), {
-          variant: 'primary', size: 'lg', icon: 'check', onClick: () => deliver(stop),
-        })),
-      canRoute() && stop.point
-        ? h('button.ent-link', { type: 'button', onclick: () => saveStopPoint(stop) },
-            icon('pin'), t('Corregir la ubicación de esta parada'))
-        : null);
+        done.length
+          ? h('div.stack.stack-2',
+              h('div.ent-h', t('Entregadas'), h('span.ent-h__n', String(done.length))),
+              h('div.ent-list', done.map((stop) => row(stop, state.numberOf.get(stop.key), '.is-done'))))
+          : null,
+        off.length
+          ? h('details.ent-off',
+              h('summary', off.length === 1
+                ? t('1 parada no lleva pedido hoy')
+                : t('{n} paradas no llevan pedido hoy', { n: off.length })),
+              h('div.ent-list', off.map((stop) => row(stop, 0, '.is-off'))))
+          : null,
+        !state.mine.length && !off.length ? alert(t('Esta libreta todavía no tiene paradas.'), 'info') : null,
+
+        button(t('Otra parada: farma o ubicación nueva'), {
+          variant: 'ghost', block: true, icon: 'plus', onClick: () => { shut(); addOtherStop(lineId, { first: justNow() }); },
+        }),
+        state.day?.startedAt && !state.day?.finishedAt && state.todo.length
+          ? button(t('Terminar la entrega (faltan {n})', { n: state.todo.length }), {
+              variant: 'ghost', block: true, icon: 'check', onClick: () => { shut(); finish(state.todo.length); },
+            })
+          : null);
+    };
+    draw();
+    listDraw = draw;
+    return sheet({
+      title: t('Todas las paradas'),
+      build: (close) => { shut = () => close(); return body; },
+    }).finally(() => { if (listDraw === draw) listDraw = null; });
   }
 
-  const row = (stop, number, cls = '') => h(`button.ent-stop${cls}`, {
-    type: 'button', onclick: () => stopSheet(stop, number),
-  },
-  h(`span.ent-stop__n${stop.done ? '.ent-stop__n--ok' : ''}`, stop.done ? icon('check') : String(number)),
-  h('span.ent-stop__what',
-    h('span.ent-stop__farm', stop.farm.name),
-    h('span.ent-stop__place', stop.place.name || t('Sin ubicación')),
-    stop.load ? h('span.ent-stop__load', loadWords(stop.load)) : null),
-  stop.done
-    ? h('span.ent-stop__meta', formatTime(stop.done.at))
-    : (stop.point ? icon('chevronR') : badge(t('Sin punto'), 'warn')));
+  /* --- The panel: the stop in hand ------------------------------------------------------ */
 
-  function body() {
-    if (!isReady()) return h('div.ent-inner', h('div.loading', h('div.spinner.spinner--lg')));
-    const { stops, counted, day } = dayStops(lineId);
-    const mine = carrying(stops);
-    const numberOf = new Map(mine.map((stop, i) => [stop.key, i + 1]));
-    const todo = mine.filter((stop) => !stop.done);
-    const done = mine.filter((stop) => stop.done).sort((a, b) => (a.done.at || 0) - (b.done.at || 0));
-    const off = counted ? stops.filter((stop) => stop.load === null) : [];
-    const left = sumLoad(todo);
-    const [next, ...later] = todo;
+  const distance = h('span.ent-nav__far');      // patched by the GPS, never redrawn by it
 
-    return h('div.ent-inner.stack.stack-4',
+  function stopCard(state) {
+    const stop = state.target;
+    const number = state.numberOf.get(stop.key);
+    return [
+      h('div.ent-nav__top',
+        h('span.ent-nav__tag', picked && state.todo[0]?.key !== stop.key ? t('Parada escogida') : t('Siguiente parada')),
+        h('span.ent-nav__of', t('{n} de {total}', { n: number, total: state.mine.length })),
+        distance),
+      h('div.ent-nav__farm', stop.farm.name),
+      h('div.ent-nav__place', stop.place.name || t('Sin ubicación')),
+
+      stop.load
+        ? h('div.ent-nav__qty',
+            h('span.ent-nav__bags', h('strong', String(stop.load.bags)), stop.load.bags === 1 ? t('bolsa') : t('bolsas')),
+            h('span', h('strong', String(stop.load.people)), stop.load.people === 1 ? t('persona') : t('personas')),
+            h('span', h('strong', String(stop.load.plates)), stop.load.plates === 1 ? t('comida') : t('comidas')))
+        : (state.counted ? null : h('p.ent-nav__nocount', t('La cocina todavía no publica lo que lleva hoy: lo dicen las etiquetas de las bolsas.'))),
+
+      // What the office wrote for the people of this door. Read, never changed here.
+      stop.office?.length
+        ? h('button.ent-onote', { type: 'button', onclick: () => openOffice(stop) },
+            h('span.ent-onote__head', icon('lock'), t('Nota de la oficina')),
+            h('span.ent-onote__body', officeLines(stop)))
+        : null,
+      // What the drivers wrote for one another.
+      stop.note
+        ? h('button.ent-qnote', { type: 'button', onclick: () => openNote(stop) },
+            h('span.ent-qnote__head', icon('note'), t('Nota rápida')),
+            h('span.ent-qnote__text', stop.note.text))
+        : null,
+
+      stop.point ? null : alert(t('Todavía no tiene ubicación guardada. Cuando llegues, guárdala: la próxima vez el mapa te trae directo.'), 'warn'),
+
+      h('button.btn.btn--primary.btn--block.ent-go', { type: 'button', onclick: () => confirmDrop(stop) },
+        icon('check'), t('Confirmar entrega')),
+
+      h('div.ent-nav__more',
+        button(stop.note ? t('Cambiar la nota') : t('Nota rápida'), {
+          variant: 'ghost', icon: 'note', onClick: () => openNote(stop),
+        }),
+        stop.point
+          ? h('a.btn.btn--ghost', {
+              href: directionsUrl(stop.point), target: '_blank', rel: 'noopener noreferrer',
+            }, icon('globe'), t('Google Maps'))
+          : button(t('Guardar ubicación'), { variant: 'soft', icon: 'pin', onClick: () => saveStopPoint(stop, { first: justNow() }) })),
+    ];
+  }
+
+  function drawPanel(state) {
+    const total = state.mine.length;
+    const delivered = state.done.length;
+    const left = sumLoad(state.todo);
+    const undoing = lastDone && state.done.some((stop) => stop.key === lastDone.key) ? lastDone : null;
+
+    mount(panel,
+      total
+        ? h('div.ent-nav__bar',
+            h('div.ent-nav__barline', h('span', { style: { width: `${Math.round((delivered / total) * 100)}%` } })),
+            h('div.ent-nav__count',
+              h('strong', t('{done} de {total} entregadas', { done: delivered, total })),
+              state.counted && state.todo.length
+                ? h('span', left.bags === 1 ? t('Queda 1 bolsa') : t('Quedan {n} bolsas', { n: left.bags }))
+                : null))
+        : null,
+
+      undoing
+        ? h('div.ent-nav__undo',
+            h('span.ent-nav__undone', icon('check'), h('span.truncate', t('Entregado: {name}', { name: undoing.title }))),
+            h('button', {
+              type: 'button',
+              onclick: () => { const stop = state.done.find((one) => one.key === undoing.key); if (stop) undo(stop); },
+            }, t('Deshacer')))
+        : null,
+
       deliveryRulesMissing()
         ? alert(t('Para registrar las entregas falta publicar las reglas nuevas en Firebase. Mientras tanto se puede ver la ruta y abrir el mapa, pero «Entregado» no se guarda.'), 'warn')
         : null,
 
-      mine.length
-        ? h('div.ent-progress',
-            h('div.row.row--between',
-              h('strong', t('{done} de {total} entregadas', { done: done.length, total: mine.length })),
-              counted && todo.length
-                ? h('span.t-sm.c-soft', left.bags === 1 ? t('Queda 1 bolsa') : t('Quedan {n} bolsas', { n: left.bags }))
-                : null),
-            h('div.ent-progress__bar', h('span', { style: { width: `${Math.round((done.length / mine.length) * 100)}%` } })))
-        : null,
-
-      counted ? null : alert(t('La cocina todavía no publica lo que lleva hoy cada parada. Aquí está la ruta completa; lo que va en cada una te lo dicen las etiquetas de las bolsas.'), 'info'),
-
-      next
-        ? nextCard(next, numberOf.get(next.key), mine.length)
-        : (mine.length
-          ? alert(day?.finishedAt ? t('Entrega terminada. Todas las paradas están marcadas.') : t('Todas las paradas están marcadas. Toca «Terminar la entrega».'), 'ok')
-          : alert(counted ? t('Hoy esta libreta no lleva pedidos.') : t('Esta libreta todavía no tiene paradas.'), 'info')),
-
-      later.length
-        ? h('div.stack.stack-2',
-            h('div.ent-h', t('Después', { ctx: 'later' }), h('span.ent-h__n', String(later.length))),
-            h('div.ent-list', later.map((stop) => row(stop, numberOf.get(stop.key)))))
-        : null,
-
-      done.length
-        ? h('div.stack.stack-2',
-            h('div.ent-h', t('Entregadas'), h('span.ent-h__n', String(done.length))),
-            h('div.ent-list', done.map((stop) => row(stop, numberOf.get(stop.key), '.is-done'))))
-        : null,
-
-      off.length
-        ? h('details.ent-off',
-            h('summary', off.length === 1
-              ? t('1 parada no lleva pedido hoy')
-              : t('{n} paradas no llevan pedido hoy', { n: off.length })),
-            h('div.ent-list', off.map((stop) => row(stop, 0, '.is-off'))))
-        : null,
-
-      button(t('Otra parada: farma o ubicación nueva'), {
-        variant: 'ghost', block: true, icon: 'plus', onClick: otherStop,
-      }));
+      state.target
+        ? stopCard(state)
+        : (total
+          ? [
+              h('div.ent-nav__alldone',
+                h('span.ent-nav__doneico', icon('check')),
+                h('div',
+                  h('div.ent-nav__place', state.day?.finishedAt ? t('Entrega terminada') : t('Todo entregado')),
+                  h('div.ent-nav__farm', state.day?.finishedAt
+                    ? t('Terminó a las {time}.', { time: formatTime(state.day.finishedAt) })
+                    : (total === 1 ? t('La parada de hoy está confirmada.') : t('Las {n} paradas de hoy están confirmadas.', { n: total }))))),
+              state.day?.finishedAt
+                ? button(t('Volver'), { variant: 'soft', block: true, size: 'lg', onClick: () => goBack() })
+                : h('button.btn.btn--primary.btn--block.ent-go', { type: 'button', onclick: () => finish(0) },
+                    icon('check'), t('Terminar la entrega')),
+            ]
+          : alert(state.counted ? t('Hoy esta libreta no lleva pedidos.') : t('Esta libreta todavía no tiene paradas.'), 'info')));
+    patchDistance(state);
   }
 
-  function foot() {
-    const { stops, day } = dayStops(lineId);
-    const mine = carrying(stops);
-    const todo = mine.filter((stop) => !stop.done).length;
-    if (!mine.length || day?.finishedAt) return null;
-    if (!day?.startedAt) {
-      return button(t('Salgo de la cocina: empezar la entrega'), {
-        variant: 'primary', block: true, size: 'lg', icon: 'truck', onClick: start,
-      });
-    }
-    return button(todo ? t('Terminar la entrega (faltan {n})', { n: todo }) : t('Terminar la entrega'), {
-      variant: todo ? 'ghost' : 'primary', block: true, size: 'lg', icon: 'check', onClick: () => finish(todo),
+  /* --- The map --------------------------------------------------------------------------- */
+
+  function drawMap(state) {
+    const road = drive(state);
+    const target = state.target;
+    const mine = roadTo(target, road);
+    const lines = [];
+
+    road.chain.forEach((place, i) => {
+      if (i === 0) return;
+      const from = road.chain[i - 1];
+      const leg = road.legs[i - 1];
+      const arrived = place.key !== 'kitchen' && !!state.mine.find((stop) => stop.key === place.key)?.done;
+      // The road in hand: the one into the stop — or, with everything handed over, the one home.
+      const inHand = target ? place.key === target.key : (place.key === 'kitchen' && i === road.chain.length - 1);
+      if (!leg) {
+        // Nobody has driven this stretch yet: a straight guide, drawn as one.
+        if (!arrived) lines.push({ kind: 'guess', path: [[from.point.lat, from.point.lng], [place.point.lat, place.point.lng]] });
+        return;
+      }
+      lines.push({ kind: arrived ? 'gone' : (inHand ? 'now' : 'plan'), path: leg.path });
     });
+    // Not on a known road to the stop: a dotted line from the van, so the eye finds the door.
+    if (fix && target?.point && !mine?.on) {
+      lines.push({ kind: 'reach', path: [[fix.lat, fix.lng], [target.point.lat, target.point.lng]] });
+    }
+    map.drawLines(lines);
+
+    map.drawPins([
+      ...(isPoint(kitchenPoint()) ? [{ key: 'kitchen', point: kitchenPoint(), state: 'home' }] : []),
+      ...state.mine.filter((stop) => stop.point).map((stop) => ({
+        key: stop.key,
+        point: stop.point,
+        label: state.numberOf.get(stop.key),
+        state: stop.done ? 'done' : (target?.key === stop.key ? 'next' : 'todo'),
+      })),
+    ]);
   }
 
-  const draw = () => frame({
-    title: t('Entregar'),
-    subtitle: line().name,
-    back: true,
-    body: body(),
-    foot: isReady() ? foot() : null,
-  });
+  /** Keeps the van and the stop in hand on the screen, without the map twitching at every reading. */
+  function reframe(force = false) {
+    if (!following) return;
+    const state = now();
+    const target = state.target;
+    const moved = fix && framedAt ? straight(fix, framedAt) : Infinity;
+    const far = fix && target?.point ? straight(fix, target.point) : 0;
+    const key = target?.key || '';
+    if (!force && key === framedFor && moved < Math.max(20, far * 0.07)) return;
+    framedFor = key;
+    framedAt = fix;
 
-  // Not under an open sheet: the reading of a point must not be torn down
+    if (fix && target?.point) map.show([fix, target.point]);
+    else if (target?.point) {
+      // No GPS: the stop, and where the van is coming from.
+      const road = drive(state);
+      const at = road.chain.findIndex((place, i) => i > 0 && place.key === target.key);
+      map.show([at > 0 ? road.chain[at - 1].point : null, target.point]);
+    } else if (fix) map.show([fix]);
+    else map.show(state.mine.map((stop) => stop.point).concat(kitchenPoint()));
+  }
+
+  /** "850 m · 2 min", "Llegaste" — written into the panel without redrawing it. */
+  function patchDistance(state = now()) {
+    const target = state.target;
+    let words = '';
+    let here = false;
+    if (target?.point && fix) {
+      const direct = straight(fix, target.point);
+      here = direct <= Math.max(HERE, Math.min(fix.acc, 90));
+      if (here) words = t('Llegaste');
+      else {
+        const mine = roadTo(target, drive(state));
+        if (mine?.on) {
+          const seconds = mine.leg.s && mine.leg.m ? mine.leg.s * (mine.on.left / mine.leg.m) : mine.on.left / ROAD_SPEED;
+          words = `${distanceWords(Math.max(mine.on.left, direct))} · ${driveWords(seconds)}`;
+        } else {
+          words = `≈ ${distanceWords(direct * DETOUR)}`;
+        }
+      }
+    } else if (target && !target.point) {
+      words = t('Sin ubicación');
+    }
+    distance.textContent = words;
+    panel.classList.toggle('is-here', here);
+  }
+
+  /* --- Where the van is ---------------------------------------------------------------------- */
+
+  function onFix(next) {
+    const first = !fix;
+    fix = next;
+    if (gpsProblem) { gpsProblem = null; gpsPill.hidden = true; }
+    map.drawVan(fix);
+    if (!isReady()) return;
+
+    const state = now();
+    const kitchen = kitchenPoint();
+    // The trail of the way the van is coming; at the kitchen, a road ends and the next begins.
+    trail.add(fix);
+    if (isPoint(kitchen) && fix.acc <= 45 && trail.at() !== 'kitchen' && straight(fix, kitchen) <= AT_KITCHEN) {
+      arrivedAt('kitchen', kitchen, fix);
+    }
+    // The van has left: said once, by whoever is driving it, with nobody pressing anything.
+    if (!started && !state.day?.startedAt && me.courier && state.todo.length
+      && isPoint(kitchen) && fix.acc <= 60 && straight(fix, kitchen) > LEFT_KITCHEN) begin();
+
+    patchDistance(state);
+    // The dotted line follows the van; the roads themselves do not change with it.
+    if (first || !roadTo(state.target, drive(state))?.on) drawMap(state);
+    reframe(first);
+  }
+
+  function onGpsError(error) {
+    // A reading in hand outlives a hiccup; a phone that will not say is told about.
+    if (error?.code !== 1 && fix && Date.now() - fix.at < 60000) return;
+    gpsProblem = error;
+    gpsPill.textContent = error?.code === 1 ? t('Sin permiso de ubicación') : t('Sin GPS');
+    gpsPill.hidden = false;
+    if (error?.code === 1) { fix = null; map.drawVan(null); if (isReady()) patchDistance(); }
+  }
+
+  /* --- Putting it together ---------------------------------------------------------------------- */
+
+  function draw() {
+    if (!isReady()) {
+      mount(panel, h('div.loading', h('div.spinner.spinner--lg')));
+      return;
+    }
+    const state = now();
+    // A stop chosen out of order that is no longer waiting: back to the route.
+    if (picked && !state.todo.some((stop) => stop.key === picked)) picked = '';
+    drawPanel(state);
+    drawMap(state);
+    reframe(false);
+    listDraw?.();
+  }
+
+  // Not under an open sheet: a note being typed must not lose its place
   // because a mark from the other van just arrived.
   const paint = calm(draw);
-  const stop = subscribe(paint);
-  return () => { stop(); paint.cancel(); };
+  const gps = followGps({ onFix, onError: onGpsError });
+  const stops = [
+    subscribe(paint),
+    keepAwake(),
+    () => gps.stop(),
+  ];
+
+  return () => {
+    alive = false;
+    clearTimeout(undoTimer);
+    clearTimeout(restTimer);
+    paint.cancel();
+    for (const stop of stops) { try { stop(); } catch { /* one teardown must not block the rest */ } }
+    map.destroy();
+    document.body.classList.remove('ent-mapping');
+  };
 }

@@ -39,9 +39,14 @@ export async function writePoint(stop, fix) {
   }
 }
 
-/** Reads the phone's position for one stop and saves it. Null when the sheet was closed. */
-export async function saveStopPoint(stop) {
-  const fix = await openCapture({ title: stopTitle(stop), had: stop.point });
+/**
+ * Reads the phone's position for one stop and saves it. Null when the sheet was closed.
+ *
+ * @param {object} stop
+ * @param {object} [how]  `{ first }` — a reading the screen already has, to start from
+ */
+export async function saveStopPoint(stop, { first = null } = {}) {
+  const fix = await openCapture({ title: stopTitle(stop), had: stop.point, first });
   if (!fix) return null;
   return writePoint(stop, fix);
 }
@@ -52,7 +57,7 @@ export async function saveStopPoint(stop) {
  *
  * @returns {Promise<null | { key: string, farm: object, place: object, point: object }>}
  */
-export async function addOtherStop(lineId) {
+export async function addOtherStop(lineId, { first = null } = {}) {
   const onRoute = new Set(stopsOf(lineId).map((stop) => stop.key));
   const picked = await pickOtherPlace({ onRoute });
   if (!picked) return null;
@@ -61,7 +66,7 @@ export async function addOtherStop(lineId) {
     ? `${picked.name} · ${picked.placeName}`
     : `${picked.farm.name} · ${picked.kind === 'existing' ? picked.place.name : picked.name}`;
   const fix = await openCapture({
-    title, had: picked.kind === 'existing' ? pointOf(picked.farm, picked.place.id) : null,
+    title, had: picked.kind === 'existing' ? pointOf(picked.farm, picked.place.id) : null, first,
   });
   if (!fix) return null;
 

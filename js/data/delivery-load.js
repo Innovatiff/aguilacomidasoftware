@@ -7,6 +7,10 @@
  * own, from the very list the libreta is packed from (`stopLoads`), and they
  * leave the answer where the phones may look (`deliveryDays`).
  *
+ * With the count goes what the office wrote down for the people of each stop
+ * — the «Notas» of their file — for the same reason: the driver is shown it
+ * at that door, and has no other way to read it.
+ *
  * It needs nobody to press anything. Whichever of the team's computers is
  * open keeps the day's count up to date: somebody is added at seven, a house
  * cancels at eight, and the driver's list says so a few seconds later. Every
@@ -21,7 +25,7 @@
 import { store, subscribe, activeClients, isReady } from './store.js';
 import { watchPacking } from './packing.js';
 import { watchDay, publishLoad } from './delivery.js';
-import { stopLoads, sameLoad } from '../lib/route.js';
+import { stopLoads, sameLoad, sameNotes } from '../lib/route.js';
 
 /** A burst of changes — a set of El Programador, a farm moved — is one write. */
 const WAIT = 4000;
@@ -96,6 +100,8 @@ export function startLoadPublisher(by = () => '') {
       }
       const had = entry.doc?.load;
       if (had && typeof had === 'object' && sameLoad(count.load, had)
+        // A note written at the counter at ten reaches the van at ten.
+        && sameNotes(count.notes, entry.doc.notes)
         && (entry.doc.lineName || '') === (line.name || '')) continue;
 
       busy.add(line.id);

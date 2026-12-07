@@ -350,44 +350,186 @@ test('a stop the kitchen packed for that the route does not know is added, not d
   assert.equal(view.stops[3].point, null);
 });
 
-/* --- Road distances -------------------------------------------------------------------------- */
+/* --- Distances for an order ------------------------------------------------------------------- */
 
-const { roadMatrix, anyMatrix } = await import('../../js/data/roads.js');
+const { anyMatrix } = await import('../../js/data/roads.js');
 
-test('road distances: the request carries coordinates only, and the answer is used as given', async () => {
-  const pts = [{ lat: 42.0, lng: -82.6 }, { lat: 42.05, lng: -82.61 }, { lat: 42.1, lng: -82.7 }];
-  let asked = null;
-  const fetcher = async (url, options) => {
-    asked = { url, options };
-    return { ok: true, json: async () => ({
-      code: 'Ok',
-      durations: [[0, 600, 1500], [610, 0, 900], [1490, 905, null]],
-      distances: [[0, 7000, 20000], [7100, 0, 12000], [19900, 12100, 0]],
-    }) };
-  };
-  const m = await roadMatrix(pts, { fetcher });
-  assert.equal(asked.url, 'https://router.project-osrm.org/table/v1/driving/-82.600000,42.000000;-82.610000,42.050000;-82.700000,42.100000?annotations=duration,distance');
-  assert.equal(asked.options.credentials, 'omit');
-  assert.equal(asked.options.referrerPolicy, 'no-referrer');
-  assert.equal(m.source, 'road');
-  assert.equal(m.time[0][1], 600);
-  assert.equal(m.dist[2][1], 12100);
-  assert.equal(m.time[2][2], 0, 'a hole in the answer is filled from the straight line');
+test('the distances an order is worked out from are the straight-line estimate, and nothing is asked of anybody', async () => {
+  const pts = [{ lat: 42.0, lng: -82.6 }, { lat: 42.05, lng: -82.61 }];
+  const was = globalThis.fetch;
+  let called = 0;
+  globalThis.fetch = async () => { called += 1; throw new Error('no network here'); };
+  try {
+    const m = await anyMatrix(pts);
+    assert.equal(m.source, 'line');
+    assert.ok(m.dist[0][1] > 5000 && m.dist[0][1] === m.dist[1][0]);
+    assert.equal(called, 0, 'no routing server is asked: no coordinates leave the phone');
+  } finally { globalThis.fetch = was; }
 });
 
-test('road distances: anything wrong falls back to the straight line, quietly', async () => {
-  const pts = [{ lat: 42.0, lng: -82.6 }, { lat: 42.05, lng: -82.61 }];
-  const down = async () => { throw new Error('offline'); };
-  const refused = async () => ({ ok: false, status: 429, json: async () => ({}) });
-  const nonsense = async () => ({ ok: true, json: async () => ({ code: 'Ok', durations: [[0]], distances: [[0]] }) });
-  for (const fetcher of [down, refused, nonsense]) {
-    await assert.rejects(roadMatrix(pts, { fetcher }));
-    const m = await anyMatrix(pts, { fetcher });
-    assert.equal(m.source, 'line');
-    assert.ok(m.dist[0][1] > 5000);
-  }
-  let called = false;
-  const m = await anyMatrix(pts, { byRoad: false, fetcher: async () => { called = true; } });
-  assert.equal(called, false, 'asked not to: nothing leaves the phone');
-  assert.equal(m.source, 'line');
+/* --- What the office wrote for a stop -------------------------------------------------------- */
+
+const { officeNote, sameNotes, NOTE_MAX } = await import('../../js/lib/route.js');
+
+test('the office\'s notes travel with the count: by stop, only for who eats there today, never what they cannot eat', () => {
+  const person = (id, name, locationId, extra = {}) => ({
+    id, name, farmId: 'fa', locationId, mealsPerDay: 1, deliveryDays: [1, 2, 3, 4, 5, 6], status: 'active', ...extra,
+  });
+  const clients = [
+    person('c1', 'Ana', 'a1', { notes: '  Dejar con\nel encargado ', tags: ['sin pollo'] }),
+    person('c2', 'Beto', 'a1', { notaDelDia: 'Recoge su hermano', notaDelDiaOn: '2026-12-09' }),
+    person('c3', 'Carla', 'a1', { notaDelDia: 'De ayer', notaDelDiaOn: '2026-12-08' }),
+    person('c4', 'Dani', 'a2', { notes: 'x'.repeat(900) }),
+    person('c5', 'Eva', 'a2', { notes: 'No come los miércoles', deliveryDays: [1, 2, 4, 5] }),
+  ];
+  const found = stopLoads({ line: LINES[0], lines: LINES, farms: FARMS, clients, day: '2026-12-09' });
+  assert.deepEqual(found.notes['fa:a1'], [
+    { name: 'Ana', text: 'Dejar con el encargado' },
+    { name: 'Beto', today: 'Recoge su hermano' },
+  ], 'a note for another day is not today\'s, and somebody with no note is not listed');
+  assert.equal(found.notes['fa:a2'].length, 1, 'somebody who does not eat today brings no note');
+  assert.equal(found.notes['fa:a2'][0].text.length, NOTE_MAX, 'a note is a line or two');
+  assert.equal(JSON.stringify(found.notes).includes('pollo'), false, 'what somebody cannot eat stays in the kitchen');
+  assert.deepEqual(Object.keys(found.notes).sort(), ['fa:a1', 'fa:a2']);
+
+  assert.equal(officeNote({ name: 'X' }, '2026-12-09'), null);
+  assert.equal(sameNotes(found.notes, JSON.parse(JSON.stringify(found.notes))), true);
+  assert.equal(sameNotes(found.notes, { ...found.notes, 'fa:a1': [{ name: 'Ana', text: 'Otra cosa' }] }), false);
+  assert.equal(sameNotes({}, undefined), true, 'a day published before notes existed has none');
+  assert.equal(sameNotes({ 'fa:a1': [] }, {}), true);
+});
+
+test('a day\'s view hands each stop what the office wrote for it', () => {
+  const stops = routeStops({ lines: LINES, lineId: 'l1', farms: FARMS });
+  const view = dayView({
+    stops, farms: FARMS,
+    day: { load: { 'fa:a1': { people: 1, plates: 1, bags: 1 } }, notes: { 'fa:a1': [{ name: 'Ana', text: 'Portón' }], 'fb:b1': 'not a list' } },
+  });
+  assert.deepEqual(view.stops.find((stop) => stop.key === 'fa:a1').office, [{ name: 'Ana', text: 'Portón' }]);
+  assert.deepEqual(view.stops.find((stop) => stop.key === 'fb:b1').office, [], 'anything that is not a list of notes is no notes');
+  assert.deepEqual(dayView({ stops, day: null }).stops[0].office, []);
+});
+
+/* --- The line of a road ------------------------------------------------------------------------- */
+
+const {
+  decodePolyline, encodePolyline, pathLength, alongPath, simplifyPath, trailLeg, checkedLeg, knownLegs,
+  legId, driveChain, distanceWords,
+} = await import('../../js/lib/route.js');
+
+test('a line survives being packed into text and back', () => {
+  // The example from the format's own documentation.
+  assert.deepEqual(decodePolyline('_p~iF~ps|U_ulLnnqC_mqNvxq`@', 5), [[38.5, -120.2], [40.7, -120.95], [43.252, -126.453]]);
+  assert.equal(encodePolyline([[38.5, -120.2], [40.7, -120.95], [43.252, -126.453]], 5), '_p~iF~ps|U_ulLnnqC_mqNvxq`@');
+  const path = [[42.053, -82.599], [42.07123, -82.62041], [41.9, -83.1], [42, -82], [-33.86, 151.21]];
+  assert.deepEqual(decodePolyline(encodePolyline(path, 5), 5), path);
+  assert.deepEqual(decodePolyline(encodePolyline(path, 6), 6), path);
+  assert.deepEqual(decodePolyline('', 5), []);
+  assert.deepEqual(decodePolyline(encodePolyline(path, 5).slice(0, -3), 5).length, 4, 'a line cut short keeps what was whole');
+});
+
+test('where the van is along a road: how far off it, how much is left', () => {
+  // One kilometre east, then one north.
+  const path = [[42.0, -82.6], [42.0, -82.587905], [42.009046, -82.587905]];
+  assert.ok(Math.abs(pathLength(path) - 2000) < 12);
+  const start = alongPath(path, { lat: 42.0, lng: -82.6 });
+  assert.ok(start.off < 1 && start.done < 1 && Math.abs(start.left - start.total) < 1);
+  const corner = alongPath(path, { lat: 42.0, lng: -82.587905 });
+  assert.ok(Math.abs(corner.done - 1000) < 8 && Math.abs(corner.left - 1000) < 8);
+  const beside = alongPath(path, { lat: 42.0005, lng: -82.594 });      // ~55 m north of the first stretch, half-way
+  assert.ok(Math.abs(beside.off - 55) < 3 && Math.abs(beside.done - 496) < 12, JSON.stringify(beside));
+  const end = alongPath(path, { lat: 42.009046, lng: -82.587905 });
+  assert.ok(end.left < 1);
+  assert.equal(alongPath([[42, -82]], { lat: 42, lng: -82 }), null);
+  assert.equal(alongPath(path, null), null);
+});
+
+test('a trail is thinned to the points that say something', () => {
+  const straightRun = Array.from({ length: 50 }, (unused, i) => [42.0, -82.6 + i * 0.0002]);
+  assert.deepEqual(simplifyPath(straightRun, 5), [straightRun[0], straightRun[49]]);
+  const bend = [...straightRun, ...Array.from({ length: 50 }, (unused, i) => [42.0 + (i + 1) * 0.0002, -82.5902])];
+  const thin = simplifyPath(bend, 5);
+  assert.equal(thin.length, 3, 'the corner stays');
+  assert.deepEqual(thin[1], [42.0, -82.5902]);
+  // A wobble of two metres is noise; one of thirty is a road going round something.
+  const wobble = [[42.0, -82.6], [42.00002, -82.599], [42.0, -82.598]];
+  assert.equal(simplifyPath(wobble, 5).length, 2);
+  const detour = [[42.0, -82.6], [42.0003, -82.599], [42.0, -82.598]];
+  assert.equal(simplifyPath(detour, 5).length, 3);
+  assert.deepEqual(simplifyPath([[1, 2]], 5), [[1, 2]]);
+});
+
+/** Readings every `step` degrees of the way from a to b, five seconds apart, starting at `t0`. */
+const walk = (a, b, n, t0 = 0) => Array.from({ length: n + 1 }, (unused, i) => ({
+  lat: a.lat + (b.lat - a.lat) * (i / n), lng: a.lng + (b.lng - a.lng) * (i / n), at: t0 + i * 5000,
+}));
+
+test('the way a van came is kept as the road only when it can be trusted', () => {
+  const from = { lat: 42.05, lng: -82.6 };
+  const corner = { lat: 42.05, lng: -82.588 };
+  const to = { lat: 42.059, lng: -82.588 };
+  const trail = [...walk(from, corner, 20), ...walk(corner, to, 20, 105000).slice(1)];
+
+  const leg = trailLeg(trail, from, to);
+  assert.deepEqual(leg.path, [[42.05, -82.6], [42.05, -82.588], [42.059, -82.588]]);
+  assert.ok(Math.abs(leg.m - 1990) < 15, String(leg.m));
+  assert.equal(leg.s, 205);
+
+  // Readings that begin a few metres after pulling out and end a few before the door still join the two pins.
+  const inner = trailLeg(trail.slice(1, -1), from, to);
+  assert.deepEqual([inner.path[0], inner.path[inner.path.length - 1]], [[from.lat, from.lng], [to.lat, to.lng]]);
+  assert.ok(Math.abs(inner.m - leg.m) < 3);
+
+  // Ten minutes at the door before confirming — carrying bags in, walking about — are not road.
+  const lingering = [...trail, ...Array.from({ length: 40 }, (unused, i) => ({
+    lat: to.lat + (i % 2 ? 0.00015 : -0.0001), lng: to.lng + (i % 3 ? 0.0002 : -0.0001), at: 205000 + (i + 1) * 15000,
+  }))];
+  const arrived = trailLeg(lingering, from, to);
+  assert.deepEqual(arrived.path, leg.path);
+  assert.equal(arrived.s, 205, 'the minutes are the drive, not the visit');
+
+  assert.equal(trailLeg(trail.slice(0, 25), from, to), null, 'it stops short of the door');
+  assert.equal(trailLeg(trail.slice(8), from, to), null, 'it starts somewhere else');
+  assert.equal(trailLeg([trail[0], trail[trail.length - 1]], from, to), null, 'a hole: the phone was in a pocket half the way');
+  assert.equal(trailLeg([...walk(from, { lat: 42.2, lng: -82.6 }, 160), ...walk({ lat: 42.2, lng: -82.6 }, to, 160)], from, to), null,
+    'by way of the next town is not the way');
+  assert.equal(trailLeg(walk(from, { lat: 42.0502, lng: -82.6 }, 3), from, { lat: 42.0502, lng: -82.6 }), null, 'two doors a few steps apart need no road');
+  assert.equal(trailLeg([], from, to), null);
+  assert.equal(trailLeg(trail, null, to), null);
+});
+
+test('a learned road is used both ways, and dropped when a door has moved', () => {
+  const kitchen = { key: 'kitchen', point: { lat: 42.05, lng: -82.6 } };
+  const door = { key: 'fa:a1', point: { lat: 42.059, lng: -82.588 } };
+  const line = encodePolyline([[42.05, -82.6], [42.05, -82.588], [42.059, -82.588]], 5);
+  const learned = { [legId('kitchen', 'fa:a1')]: { line, m: 1990, s: 200 } };
+
+  const out = knownLegs([kitchen, door, kitchen], learned);
+  assert.equal(out.complete, true);
+  assert.deepEqual(out.legs.map((leg) => [leg.from, leg.to, leg.m]), [['kitchen', 'fa:a1', 1990], ['fa:a1', 'kitchen', 1990]]);
+  assert.deepEqual(out.legs[1].path[0], [42.059, -82.588], 'the way back is the same road, the other way round');
+
+  const moved = { key: 'fa:a1', point: { lat: 42.07, lng: -82.588 } };       // the pin was corrected, a kilometre north
+  assert.equal(knownLegs([kitchen, moved], learned).legs[0], null);
+  assert.equal(knownLegs([kitchen, door], {}).complete, false);
+  assert.equal(knownLegs([], learned).complete, false);
+  assert.equal(checkedLeg({ line: '' }, kitchen.point, door.point), null);
+  assert.equal(checkedLeg({ line, m: 0 }, kitchen.point, door.point).m > 1900, true, 'with no length written down, it is measured');
+});
+
+test('today\'s drive is a chain: the kitchen, the stops that have a point, and home again', () => {
+  const stops = [
+    { key: 'a', point: { lat: 42.01, lng: -82.6 } },
+    { key: 'b', point: null },
+    { key: 'c', point: { lat: 42.02, lng: -82.6 } },
+  ];
+  const kitchen = { lat: 42, lng: -82.6 };
+  assert.deepEqual(driveChain(stops, kitchen, true).map((place) => place.key), ['kitchen', 'a', 'c', 'kitchen']);
+  assert.deepEqual(driveChain(stops, kitchen, false).map((place) => place.key), ['kitchen', 'a', 'c']);
+  assert.deepEqual(driveChain(stops, null, true).map((place) => place.key), ['a', 'c']);
+  assert.deepEqual(driveChain([{ key: 'b', point: null }], kitchen, true), []);
+});
+
+test('distances are said the way a driver reads them', () => {
+  assert.deepEqual([3, 44, 849, 951, 1234, 9960, 12345].map(distanceWords), ['10 m', '40 m', '850 m', '1 km', '1.2 km', '10 km', '12 km']);
 });

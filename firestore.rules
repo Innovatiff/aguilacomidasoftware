@@ -475,9 +475,10 @@ service cloud.firestore {
 
     // One libreta's delivery on one day. Two hands write it, and each only
     // its own half: the kitchen's computers put in what goes to each stop
-    // (`load`), counted from the people it packed for; the phone puts in what
+    // (`load`), counted from the people it packed for, and what the office
+    // wrote down for the people of that stop (`notes`); the phone puts in what
     // it did — who is driving, which stops were handed over and when. A phone
-    // cannot change the count it is delivering against.
+    // cannot change the count it is delivering against, nor the office's notes.
     match /deliveryDays/{dayId} {
       allow get: if isAdmin() || isDelivery();
       allow list: if isAdmin();
@@ -495,6 +496,48 @@ service cloud.firestore {
       allow update: if isDelivery()
         && changed().hasOnly(['courier', 'startedAt', 'finishedAt', 'done', 'updatedAt', 'lineName']);
       allow delete: if false;
+    }
+
+    // What the drivers tell each other about a stop: "the gate is the blue
+    // one", "leave it with the foreman". One note per location, named like the
+    // stop (`farmId:locationId`), written and read from the road and from the
+    // office. Its own collection and not a field of the farm, on purpose: a
+    // farm's document can be read by the people who eat there, and this is the
+    // kitchen talking to itself about their house.
+    match /placeNotes/{noteId} {
+      allow read: if isAdmin() || isDelivery();
+      allow create, update: if isAdmin();
+      allow create, update: if isDelivery()
+        && request.resource.data.keys().hasOnly([
+             'key', 'farmId', 'locationId', 'text', 'at', 'by', 'updatedAt',
+           ])
+        && request.resource.data.key == noteId
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 500;
+      allow delete: if isAdmin() || isDelivery();
+    }
+
+    // The road between two stops, as a van actually drove it: the line the
+    // map draws from one door to the next. Nobody types these — a phone that
+    // is delivering writes down the way it came, the first time it comes that
+    // way. Named by the two places it joins (`from>to`), so there is one road
+    // per pair and a better one simply takes its place.
+    match /roadLegs/{legId} {
+      allow read: if isAdmin() || isDelivery();
+      allow create, update: if isAdmin();
+      allow create, update: if isDelivery()
+        && request.resource.data.keys().hasOnly([
+             'from', 'to', 'line', 'm', 's', 'at', 'by', 'day', 'updatedAt',
+           ])
+        && request.resource.data.from is string
+        && request.resource.data.to is string
+        && legId == request.resource.data.from + '>' + request.resource.data.to
+        && request.resource.data.line is string
+        && request.resource.data.line.size() > 0
+        && request.resource.data.line.size() <= 20000
+        && request.resource.data.m is number;
+      allow delete: if isAdmin();
     }
 
     /* --- everything else ------------------------------------------------------- */

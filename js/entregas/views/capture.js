@@ -22,9 +22,10 @@ import { t } from '../../lib/i18n.js';
  * @param {object} [what.had]     the point it already has, to say how far off this reading is
  * @param {string} [what.confirm] the button's words
  * @param {string} [what.hint]    where to stand — a house's door by default
+ * @param {object} [what.first]   a reading the screen underneath already has, to start from
  * @returns {Promise<object|null>} the reading that was kept, or null when the sheet was closed
  */
-export function openCapture({ title, had = null, confirm, hint }) {
+export function openCapture({ title, had = null, confirm, hint, first = null }) {
   let watch = null;
 
   const opened = sheet({
@@ -39,6 +40,7 @@ export function openCapture({ title, had = null, confirm, hint }) {
         fix = null;
         watch?.stop();
         watch = watchGps({
+          first,
           onFix: (best) => { fix = best; draw(); },
           onError: (error) => { problem = error; draw(); },
         });

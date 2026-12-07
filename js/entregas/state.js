@@ -16,7 +16,9 @@
 
 import { watchFarms } from '../data/farms.js';
 import { watchPacking } from '../data/packing.js';
-import { watchRoute, watchBase, watchDay } from '../data/delivery.js';
+import {
+  watchRoute, watchBase, watchDay, watchPlaceNotes, watchRoadLegs,
+} from '../data/delivery.js';
 import {
   routeStops, isPoint, dayView, carrying, sumLoad,
 } from '../lib/route.js';
@@ -31,8 +33,10 @@ export const live = {
   base: null,             // { kitchen }
   routes: {},             // lineId → routes/{lineId} | null
   days: {},               // lineId → deliveryDays/{day}_{lineId} | null
+  placeNotes: {},         // stop key → { text, at, by }: what the drivers wrote about it
+  roadLegs: {},           // 'from>to' → { line, m, s }: the road between two places, as driven
   loaded: { farms: false, packing: false },
-  /** What could not be read, by what it was: `{ farms, packing, base, route, day }`. */
+  /** What could not be read, by what it was: `{ farms, packing, base, route, day, notes }`. */
   errors: {},
 };
 
@@ -91,6 +95,12 @@ export function startLive() {
     // Refused until the delivery rules are published: the app still works —
     // it only does not know where the kitchen is yet.
     watchBase((base) => { live.base = base; clearError('base'); emit(); }, fail('base')),
+    // The drivers' own notes about each stop. Refused until the rules that
+    // know about them are published: the route works without them.
+    watchPlaceNotes((notes) => { live.placeNotes = notes; clearError('notes'); emit(); }, fail('notes')),
+    // The roads the vans have driven, for the map. Refused the same way until
+    // those rules are published: the map then draws straight guides.
+    watchRoadLegs((legs) => { live.roadLegs = legs; clearError('legs'); emit(); }, fail('legs')),
   ];
   // The day turns over with the app open: a phone left on the dashboard
   // overnight must not deliver against yesterday.
@@ -127,7 +137,7 @@ export function stopLive() {
   clearInterval(clock);
   clock = null;
   Object.assign(live, {
-    farms: [], packing: null, base: null, routes: {}, days: {},
+    farms: [], packing: null, base: null, routes: {}, days: {}, placeNotes: {}, roadLegs: {},
     loaded: { farms: false, packing: false }, errors: {},
   });
 }
@@ -164,8 +174,13 @@ export const deliveryRulesMissing = () =>
  * whether it has been handed over (see `dayView` in js/lib/route.js, which the
  * office's screen reads the same day with).
  */
-export const dayStops = (lineId) => dayView({
-  stops: stopsOf(lineId), day: live.days[lineId] || null, farms: live.farms,
-});
+export function dayStops(lineId) {
+  const view = dayView({ stops: stopsOf(lineId), day: live.days[lineId] || null, farms: live.farms });
+  // And what the drivers have written about each door.
+  return { ...view, stops: view.stops.map((stop) => ({ ...stop, note: live.placeNotes[stop.key] || null })) };
+}
+
+/** Whether the database refused the drivers' notes — its rules are a version behind. */
+export const notesRulesMissing = () => live.errors.notes?.code === 'permission-denied';
 
 export { carrying, sumLoad };

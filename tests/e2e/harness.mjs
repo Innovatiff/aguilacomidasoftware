@@ -122,13 +122,25 @@ const TYPES = {
   '.webmanifest': 'application/manifest+json',
 };
 
-/** Serves the repository the way Netlify does: real files, the two short addresses, the panel for the rest. */
+/**
+ * Serves the repository the way Netlify does: real files, the two short addresses, the panel for the rest.
+ *
+ * `site.swap('/sw.js', text)` answers that address with another text from
+ * then on — yesterday's version of a file, to see today's take over from it —
+ * and `site.swap('/sw.js', null)` goes back to the file on disk.
+ */
 export function startSite() {
+  const swaps = new Map();
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, 'http://x');
     let name = decodeURIComponent(url.pathname);
     if (name === '/entregas' || name === '/entregas/') name = '/entregas.html';
     if (name === '/empaque' || name === '/empaque/') name = '/empaque.html';
+    if (swaps.has(name)) {
+      response.writeHead(200, { 'content-type': TYPES[path.extname(name)] || 'application/octet-stream', 'cache-control': 'no-store' });
+      response.end(swaps.get(name));
+      return;
+    }
     let file = path.join(ROOT, name);
     if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(ROOT, 'index.html');
     response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
@@ -137,6 +149,7 @@ export function startSite() {
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => resolve({
       origin: `http://127.0.0.1:${server.address().port}`,
+      swap: (name, text) => { if (text == null) swaps.delete(name); else swaps.set(name, text); },
       close: () => new Promise((done) => server.close(done)),
     }));
   });
@@ -146,8 +159,23 @@ export function startSite() {
 
 const real = (name) => `https://www.gstatic.com/firebasejs/${SDK_VERSION}/${name}`;
 
+/**
+ * By what names the emulators are reached.
+ *
+ * The service worker leaves the database's and the sign-in's traffic alone,
+ * and it knows them by the host's name (sw.js): on a phone those are Google's.
+ * A page that runs with the worker therefore reaches the emulators by names
+ * that say the same thing and still are this machine — otherwise the test's
+ * database would be the one thing passing through the worker that never does
+ * in production, and a worker that is always busy with it never hands over
+ * to the next version.
+ */
+const reach = (worker) => (worker
+  ? { firestore: 'firestore.googleapis.com.localhost', auth: 'identitytoolkit.googleapis.com.localhost' }
+  : { firestore: FIRESTORE.host, auth: AUTH.host });
+
 /** What the app's own SDK addresses answer with: the real SDK, wired to this machine. */
-const SHIMS = {
+const shims = (hosts) => ({
   'firebase-app.js': `
     export * from '${real('firebase-app.js')}';
     import { initializeApp as open } from '${real('firebase-app.js')}';
@@ -156,18 +184,18 @@ const SHIMS = {
   'firebase-auth.js': `
     export * from '${real('firebase-auth.js')}';
     import { getAuth as get, initializeAuth as init, connectAuthEmulator } from '${real('firebase-auth.js')}';
-    const wire = (auth) => { try { connectAuthEmulator(auth, 'http://${AUTH.host}:${AUTH.port}', { disableWarnings: true }); } catch {} return auth; };
+    const wire = (auth) => { try { connectAuthEmulator(auth, 'http://${hosts.auth}:${AUTH.port}', { disableWarnings: true }); } catch {} return auth; };
     export const getAuth = (app) => wire(get(app));
     export const initializeAuth = (app, deps) => wire(init(app, deps));
   `,
   'firebase-firestore.js': `
     export * from '${real('firebase-firestore.js')}';
     import { getFirestore as get, initializeFirestore as init, connectFirestoreEmulator } from '${real('firebase-firestore.js')}';
-    const wire = (db) => { try { connectFirestoreEmulator(db, '${FIRESTORE.host}', ${FIRESTORE.port}); } catch {} return db; };
+    const wire = (db) => { try { connectFirestoreEmulator(db, '${hosts.firestore}', ${FIRESTORE.port}); } catch {} return db; };
     export const getFirestore = (app) => wire(get(app));
     export const initializeFirestore = (app, settings) => wire(init(app, settings));
   `,
-};
+});
 
 /* --- A browser ------------------------------------------------------------------------ */
 
@@ -181,30 +209,41 @@ let browser = null;
  * @param {string} [how.path]      '/entregas', '/', '/empaque'
  * @param {object} [how.viewport]  a phone by default
  * @param {object} [how.gps]       `{ lat, lng, acc }`; null for a device with location refused
- * @param {Function} [how.roads]   (coords[]) → the routing service's answer, or null for "down"
+ * @param {boolean}  [how.map]     false: the map's own squares cannot be had (no signal)
  * @param {string} [how.lang]      'es' | 'en'
+ * @param {boolean}  [how.worker]  true: the service worker runs, as on a real phone. Off by default,
+ *                                 so every other script sees the files as they are on disk, never a kept copy.
  */
 export async function open(site, {
   path: where = '/entregas', viewport = { width: 390, height: 844 }, gps = { lat: 42.05, lng: -82.6, acc: 6 },
-  roads = null, lang = 'es', offlineHosts = [],
+  lang = 'es', offlineHosts = [], map = true, worker = false,
 } = {}) {
-  browser = browser || await chromium.launch();
+  browser = browser || await chromium.launch({
+    // A second lock under the routing below: no name but this machine's is
+    // looked up at all, whoever asks — a page, or a service worker.
+    args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE *.localhost', '--no-proxy-server'],
+  });
   const context = await browser.newContext({
     viewport,
     // SCALE=2 for screenshots somebody will look at; 1 is enough for the checks.
     deviceScaleFactor: Number(process.env.SCALE) || 1,
     locale: 'es-MX',
     timezoneId: 'America/Toronto',
-    serviceWorkers: 'block',
+    serviceWorkers: worker ? 'allow' : 'block',
     ...(gps ? { geolocation: { latitude: gps.lat, longitude: gps.lng, accuracy: gps.acc ?? 6 }, permissions: ['geolocation'] } : {}),
   });
   const blocked = [];
   const asked = [];
+  const tiles = [];
+  const signal = { down: false };
+  const SHIMS = shims(reach(worker));
 
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
+    // No signal: nothing answers — not the site, not the database, not the map.
+    if (signal.down) return route.abort('internetdisconnected');
     if (url.origin === site.origin) return route.continue();
-    if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') {
+    if (url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname.endsWith('.localhost')) {
       if (offlineHosts.includes(`${url.hostname}:${url.port}`)) return route.abort('internetdisconnected');
       return route.continue();
     }
@@ -214,15 +253,23 @@ export async function open(site, {
       const body = isReal ? fs.readFileSync(path.join(SDK, name)) : SHIMS[name];
       if (body) return route.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body });
     }
-    if (url.hostname === 'router.project-osrm.org') {
-      const coords = decodeURIComponent(url.pathname.split('/').pop()).split(';').map((pair) => {
-        const [lng, lat] = pair.split(',').map(Number);
-        return { lat, lng };
+    if (/(^|\.)project-osrm\.org$|^routing\.openstreetmap\.de$/.test(url.hostname)) {
+      // No routing server is ever asked: anything sent to one is written down, for the script to fail on.
+      asked.push({ url: url.href });
+      return route.abort('failed');
+    }
+    if (url.hostname === 'tile.openstreetmap.org') {
+      // The squares of the map: a drawn stand-in, so a screenshot shows where the map is.
+      tiles.push({ url: url.href, referer: route.request().headers().referer || '' });
+      if (!map) return route.abort('failed');
+      const [z, x, y] = url.pathname.replace(/\.png$/, '').split('/').filter(Boolean);
+      return route.fulfill({
+        status: 200, contentType: 'image/svg+xml',
+        headers: { 'access-control-allow-origin': '*', 'cache-control': 'max-age=604800' },
+        body: `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#eef0ea"/>`
+          + `<path d="M0 128h256M128 0v256" stroke="#fff" stroke-width="7"/><path d="M0 40h256M60 0v256M200 0v256M0 210h256" stroke="#fff" stroke-width="3"/>`
+          + `<path d="M0 0h256v256" fill="none" stroke="#dfe3da"/><text x="8" y="18" font-size="10" fill="#b9c0b2" font-family="sans-serif">${z}/${x}/${y}</text></svg>`,
       });
-      asked.push({ url: url.href, coords });
-      const answer = roads ? roads(coords) : null;
-      if (!answer) return route.abort('failed');
-      return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(answer) });
     }
     // Fonts, and anything else that is not this machine: not needed, not reached.
     blocked.push(url.href);
@@ -243,7 +290,7 @@ export async function open(site, {
   await page.goto(site.origin + where);
 
   return {
-    page, context, errors, blocked, asked,
+    page, context, errors, blocked, asked, tiles,
     /** The words on the screen, one line. */
     text: async (selector = '#app') => (await page.locator(selector).innerText()).replace(/\s*\n\s*/g, ' | '),
     /** Whether the screen says this, whatever the stylesheet did to its capitals. */
@@ -253,6 +300,8 @@ export async function open(site, {
     sheet: () => page.locator('.scrim:not(.scrim--closing) .sheet').last(),
     toasts: async () => page.locator('.toast').allInnerTexts(),
     moveTo: (lat, lng, acc = 6) => context.setGeolocation({ latitude: lat, longitude: lng, accuracy: acc }),
+    /** A farm road: `signal(false)` and nothing outside the phone answers; `signal(true)` and it is back. */
+    signal: async (on) => { signal.down = !on; await context.setOffline(!on); },
     close: () => context.close(),
   };
 }
