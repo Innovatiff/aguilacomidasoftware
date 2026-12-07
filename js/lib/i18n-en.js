@@ -2519,7 +2519,7 @@ export const EN = {
   "Esta versión trae las notas rápidas de los repartidores y el camino que el mapa aprende de cada recorrido, y la base de datos todavía no los conoce: no se guardan hasta que publiques las reglas. El mapa, las rutas y las entregas siguen funcionando igual. Se hace una sola vez:": "This version brings the drivers’ quick notes and the road the map learns from each run, and the database doesn’t know about them yet: they aren’t saved until you publish the rules. The map, the routes and the deliveries keep working the same. It’s done only once:",
   "Nota rápida de los repartidores": "Drivers’ quick note",
   "Escribir una nota para los repartidores": "Write a note for the drivers",
-  "Entregar con mapa: la siguiente parada, qué se deja, notas y confirmar": "Delivering with a map: the next stop, what to leave, notes and confirm",
+  "El mapa vuelve a pedir solo un cuadro que no llegó": "The map asks again by itself for a square that didn’t arrive",
 };
 
 /** Sentences the panel wrote to the database earlier, with their variable parts. */

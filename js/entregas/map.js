@@ -74,12 +74,32 @@ export function createMap(host, { center = null, onPick, onUserMove, onResize } 
   });
   map.setView(center ? [center.lat, center.lng] : [23, -40], center ? 14 : 2, { animate: false });
   new Control.Attribution({ prefix: false, position: 'bottomleft' }).addTo(map);
-  new TileLayer(TILES, {
+  const streets = new TileLayer(TILES, {
     maxZoom: 19,
     attribution: CREDIT,
     // Asked for in the open, so the squares can be kept on the phone.
     crossOrigin: true,
   }).addTo(map);
+
+  /*
+   * A square that did not come is asked for again — once after a few
+   * seconds, once more a little later, and then left alone.
+   *
+   * Out on the farm roads that is usually a square nobody had ever looked at
+   * this close: the map's servers draw it the first time it is asked for,
+   * and answer "not found" while they do. Left as it was, that square would
+   * stay a grey patch until the map was moved. Twice and unhurried, because
+   * their conditions ask for patience and a phone with no signal should not
+   * keep knocking.
+   */
+  const AGAIN = [4000, 12000];
+  streets.on('tileerror', ({ tile }) => {
+    const tries = Number(tile?.dataset?.again || 0);
+    const src = tile?.getAttribute?.('src');
+    if (!src || tries >= AGAIN.length) return;
+    tile.dataset.again = String(tries + 1);
+    setTimeout(() => { if (!gone && tile.isConnected) tile.src = src; }, AGAIN[tries]);
+  });
 
   const lines = new LayerGroup().addTo(map);
   const pins = new LayerGroup().addTo(map);

@@ -209,7 +209,8 @@ let browser = null;
  * @param {string} [how.path]      '/entregas', '/', '/empaque'
  * @param {object} [how.viewport]  a phone by default
  * @param {object} [how.gps]       `{ lat, lng, acc }`; null for a device with location refused
- * @param {boolean}  [how.map]     false: the map's own squares cannot be had (no signal)
+ * @param {boolean|string} [how.map]  false: the map's own squares cannot be had (no signal);
+ *                                 'late': each one is "not found" the first time it is asked for, and comes the second
  * @param {string} [how.lang]      'es' | 'en'
  * @param {boolean}  [how.worker]  true: the service worker runs, as on a real phone. Off by default,
  *                                 so every other script sees the files as they are on disk, never a kept copy.
@@ -260,8 +261,13 @@ export async function open(site, {
     }
     if (url.hostname === 'tile.openstreetmap.org') {
       // The squares of the map: a drawn stand-in, so a screenshot shows where the map is.
+      const before = tiles.filter((one) => one.url === url.href).length;
       tiles.push({ url: url.href, referer: route.request().headers().referer || '' });
       if (!map) return route.abort('failed');
+      // A square nobody had looked at before: the map's servers say "not found" while they draw it.
+      if (map === 'late' && !before) {
+        return route.fulfill({ status: 404, contentType: 'text/html', headers: { 'access-control-allow-origin': '*' }, body: '<h1>Not Found</h1>' });
+      }
       const [z, x, y] = url.pathname.replace(/\.png$/, '').split('/').filter(Boolean);
       return route.fulfill({
         status: 200, contentType: 'image/svg+xml',

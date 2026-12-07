@@ -661,7 +661,28 @@ check('with the streets\' picture not loading, the stop, its pin, the road and t
     && (await roadsOn(dark)).length === 3, { ms: 12000 }), await dark.text());
 same('no errors on either', [second.errors, dark.errors], [[], []]);
 same('and still nothing asked of a routing server', [second.asked, dark.asked], [[], []]);
+// A phone with no signal does not keep knocking: a square is asked for three times at the very most.
+const most = (app) => Math.max(0, ...Object.values(app.tiles.reduce((count, one) => ({ ...count, [one.url]: (count[one.url] || 0) + 1 }), {})));
 await second.close();
+
+// A road nobody had looked at this close: the map's servers say "not found" for a square while they draw it.
+const late = await open(site, { path: '/entregas', gps: { ...WHERE.kitchen, acc: 5 }, map: 'late' });
+await officeIn(late);
+await card(late, 'Libreta 2').getByRole('button', { name: 'Entregar', exact: true }).click();
+await until(async () => (await late.page.locator('.ent-mark--next').count()) === 1, { ms: 12000 });
+const squaresOn = (app) => app.page.evaluate(() => {
+  const all = [...document.querySelectorAll('img.leaflet-tile')];
+  return { all: all.length, drawn: all.filter((img) => img.classList.contains('leaflet-tile-loaded') && img.naturalWidth > 0).length };
+});
+await sleep(2500);
+const atFirst = await squaresOn(late);
+check('a square that did not come the first time is a grey patch at first', atFirst.all > 0 && atFirst.drawn === 0, JSON.stringify(atFirst));
+check('and is asked for again by itself a few seconds later, and drawn',
+  await until(async () => { const now = await squaresOn(late); return now.all > 0 && now.drawn === now.all; }, { ms: 12000 }), JSON.stringify(await squaresOn(late)));
+same('asked for twice, not more', most(late), 2);
+check('while the phone with no signal at all gave up after three', await until(() => most(dark) === 3, { ms: 20000 }) && (await sleep(1500), most(dark) === 3), String(most(dark)));
+same('no errors on that phone', late.errors, []);
+await late.close();
 await dark.close();
 
 await closeBrowser();

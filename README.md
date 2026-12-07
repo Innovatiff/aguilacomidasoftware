@@ -1563,7 +1563,10 @@ guarda en el teléfono en vez de pedirse otra vez (por eso la ruta de todos
 los días se ve también donde no hay señal), y nunca se descarga mapa por
 adelantado. No prometen disponibilidad: si un día no contestan, se ven los
 puntos, los caminos aprendidos y la camioneta sobre fondo gris, y se entrega
-igual. El programa del mapa (Leaflet) está dentro del repositorio
+igual. Un cuadro que no llega —en un camino que nadie había visto tan de
+cerca sus servidores lo dibujan en el momento, y mientras tanto contestan
+«no encontrado»— se vuelve a pedir solo a los pocos segundos y una vez más
+después; no se insiste más que eso (versión 89). El programa del mapa (Leaflet) está dentro del repositorio
 (`js/vendor/leaflet`), no se carga de otro sitio.
 
 No hay vista de satélite ni indicaciones giro a giro propias: las dos piden

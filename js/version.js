@@ -14,7 +14,7 @@
 import { formatDayShort } from './lib/dates.js';
 import { t } from './lib/i18n.js';
 
-export const VERSION = { n: 88, day: '2026-12-07', what: t('Entregar con mapa: la siguiente parada, qué se deja, notas y confirmar') };
+export const VERSION = { n: 89, day: '2026-12-07', what: t('El mapa vuelve a pedir solo un cuadro que no llegó') };
 
 /** "Versión 75" — for the corners with room for a word and a number. */
 export const versionShort = () => t('Versión {n}', { n: VERSION.n });
