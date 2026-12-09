@@ -121,7 +121,7 @@ export function viewDeliver({ lineId }) {
     title: t('Entregar'),
     subtitle: line().name,
     back: true,
-    actions: [barButton('list', { label: t('Todas las paradas'), onClick: () => openList() })],
+    actions: [barButton('list', { label: t('Todas las paradas'), text: t('Paradas'), onClick: () => openList() })],
     body: root,
   });
 
@@ -140,6 +140,8 @@ export function viewDeliver({ lineId }) {
   let listDraw = null;        // the open list, to keep it in step with what arrives
   let restUntil = 0;          // the big button does not answer before this
   let restTimer = null;
+  let shownFor = null;        // the stop the panel last showed: another one comes in, it is not just there
+  let swapTimer = null;
   let alive = true;
   const trail = createTrail();    // where the van has been since the last place it stopped at
 
@@ -570,6 +572,7 @@ export function viewDeliver({ lineId }) {
 
   const distance = h('span.ent-nav__far');      // patched by the GPS, never redrawn by it
 
+  /** What the panel says about the stop in hand. */
   function stopCard(state) {
     const stop = state.target;
     const number = state.numberOf.get(stop.key);
@@ -578,12 +581,16 @@ export function viewDeliver({ lineId }) {
         h('span.ent-nav__tag', picked && state.todo[0]?.key !== stop.key ? t('Parada escogida') : t('Siguiente parada')),
         h('span.ent-nav__of', t('{n} de {total}', { n: number, total: state.mine.length })),
         distance),
-      h('div.ent-nav__farm', stop.farm.name),
-      h('div.ent-nav__place', stop.place.name || t('Sin ubicación')),
+      // The same number, in the same orange, as the mark on the map: one glance joins the two.
+      h('div.ent-nav__who',
+        h('span.ent-nav__num', { 'data-n': String(number || ''), 'aria-hidden': 'true' }),
+        h('div.ent-nav__name',
+          h('div.ent-nav__farm', stop.farm.name),
+          h('div.ent-nav__place', stop.place.name || t('Sin ubicación')))),
 
       stop.load
         ? h('div.ent-nav__qty',
-            h('span.ent-nav__bags', h('strong', String(stop.load.bags)), stop.load.bags === 1 ? t('bolsa') : t('bolsas')),
+            h('span.ent-nav__bags', icon('bag'), h('strong', String(stop.load.bags)), stop.load.bags === 1 ? t('bolsa') : t('bolsas')),
             h('span', h('strong', String(stop.load.people)), stop.load.people === 1 ? t('persona') : t('personas')),
             h('span', h('strong', String(stop.load.plates)), stop.load.plates === 1 ? t('comida') : t('comidas')))
         : (state.counted ? null : h('p.ent-nav__nocount', t('La cocina todavía no publica lo que lleva hoy: lo dicen las etiquetas de las bolsas.'))),
@@ -602,7 +609,13 @@ export function viewDeliver({ lineId }) {
         : null,
 
       stop.point ? null : alert(t('Todavía no tiene ubicación guardada. Cuando llegues, guárdala: la próxima vez el mapa te trae directo.'), 'warn'),
+    ];
+  }
 
+  /** …and what is done about it: the one big button, and the two small ones under it. */
+  function stopActions(state) {
+    const stop = state.target;
+    return [
       h('button.btn.btn--primary.btn--block.ent-go', { type: 'button', onclick: () => confirmDrop(stop) },
         icon('check'), t('Confirmar entrega')),
 
@@ -620,53 +633,83 @@ export function viewDeliver({ lineId }) {
     ];
   }
 
+  /**
+   * The day as a row: one piece a stop — green the ones handed over, orange
+   * the one in hand — so "3 of 7" is seen before it is read. Past a couple of
+   * dozen stops the pieces would be slivers, and it is one bar again.
+   */
+  function dayBar(total, delivered, inHand) {
+    if (total > 24) {
+      return h('div.ent-nav__barline', h('span', { style: { width: `${Math.round((delivered / total) * 100)}%` } }));
+    }
+    return h('div.ent-nav__segs', Array.from({ length: total },
+      (unused, i) => h(`span${i < delivered ? '.is-done' : (i === delivered && inHand ? '.is-now' : '')}`)));
+  }
+
   function drawPanel(state) {
     const total = state.mine.length;
     const delivered = state.done.length;
     const left = sumLoad(state.todo);
     const undoing = lastDone && state.done.some((stop) => stop.key === lastDone.key) ? lastDone : null;
 
+    // Another stop in hand than the one that was showing: it comes in, so the
+    // eye catches that the panel moved on by itself. Not on the first drawing.
+    const showing = state.target?.key || '';
+    if (shownFor !== null && showing && showing !== shownFor) {
+      panel.classList.add('is-swapping');
+      clearTimeout(swapTimer);
+      swapTimer = setTimeout(() => { if (alive) panel.classList.remove('is-swapping'); }, 420);
+    }
+    shownFor = showing;
+
+    // Two parts. What there is to read — and on a small phone, with two notes
+    // on a stop, that part is what scrolls — and under it what there is to
+    // press, which is never anywhere but under the thumb.
     mount(panel,
-      total
-        ? h('div.ent-nav__bar',
-            h('div.ent-nav__barline', h('span', { style: { width: `${Math.round((delivered / total) * 100)}%` } })),
-            h('div.ent-nav__count',
-              h('strong', t('{done} de {total} entregadas', { done: delivered, total })),
-              state.counted && state.todo.length
-                ? h('span', left.bags === 1 ? t('Queda 1 bolsa') : t('Quedan {n} bolsas', { n: left.bags }))
-                : null))
-        : null,
+      h('div.ent-nav__info',
+        total
+          ? h('div.ent-nav__bar',
+              dayBar(total, delivered, !!state.target),
+              h('div.ent-nav__count',
+                h('strong', t('{done} de {total} entregadas', { done: delivered, total })),
+                state.counted && state.todo.length
+                  ? h('span', left.bags === 1 ? t('Queda 1 bolsa') : t('Quedan {n} bolsas', { n: left.bags }))
+                  : null))
+          : null,
 
-      undoing
-        ? h('div.ent-nav__undo',
-            h('span.ent-nav__undone', icon('check'), h('span.truncate', t('Entregado: {name}', { name: undoing.title }))),
-            h('button', {
-              type: 'button',
-              onclick: () => { const stop = state.done.find((one) => one.key === undoing.key); if (stop) undo(stop); },
-            }, t('Deshacer')))
-        : null,
+        undoing
+          ? h('div.ent-nav__undo',
+              h('span.ent-nav__undone', icon('check'), h('span.truncate', t('Entregado: {name}', { name: undoing.title }))),
+              h('button', {
+                type: 'button',
+                onclick: () => { const stop = state.done.find((one) => one.key === undoing.key); if (stop) undo(stop); },
+              }, t('Deshacer')))
+          : null,
 
-      deliveryRulesMissing()
-        ? alert(t('Para registrar las entregas falta publicar las reglas nuevas en Firebase. Mientras tanto se puede ver la ruta y abrir el mapa, pero «Entregado» no se guarda.'), 'warn')
-        : null,
+        deliveryRulesMissing()
+          ? alert(t('Para registrar las entregas falta publicar las reglas nuevas en Firebase. Mientras tanto se puede ver la ruta y abrir el mapa, pero «Entregado» no se guarda.'), 'warn')
+          : null,
 
-      state.target
-        ? stopCard(state)
-        : (total
-          ? [
-              h('div.ent-nav__alldone',
+        state.target
+          ? stopCard(state)
+          : (total
+            ? h('div.ent-nav__alldone',
                 h('span.ent-nav__doneico', icon('check')),
                 h('div',
                   h('div.ent-nav__place', state.day?.finishedAt ? t('Entrega terminada') : t('Todo entregado')),
                   h('div.ent-nav__farm', state.day?.finishedAt
                     ? t('Terminó a las {time}.', { time: formatTime(state.day.finishedAt) })
-                    : (total === 1 ? t('La parada de hoy está confirmada.') : t('Las {n} paradas de hoy están confirmadas.', { n: total }))))),
-              state.day?.finishedAt
-                ? button(t('Volver'), { variant: 'soft', block: true, size: 'lg', onClick: () => goBack() })
-                : h('button.btn.btn--primary.btn--block.ent-go', { type: 'button', onclick: () => finish(0) },
-                    icon('check'), t('Terminar la entrega')),
-            ]
-          : alert(state.counted ? t('Hoy esta libreta no lleva pedidos.') : t('Esta libreta todavía no tiene paradas.'), 'info')));
+                    : (total === 1 ? t('La parada de hoy está confirmada.') : t('Las {n} paradas de hoy están confirmadas.', { n: total })))))
+            : alert(state.counted ? t('Hoy esta libreta no lleva pedidos.') : t('Esta libreta todavía no tiene paradas.'), 'info'))),
+
+      state.target || total
+        ? h('div.ent-nav__act', state.target
+          ? stopActions(state)
+          : (state.day?.finishedAt
+            ? button(t('Volver'), { variant: 'soft', block: true, size: 'lg', onClick: () => goBack() })
+            : h('button.btn.btn--primary.btn--block.ent-go', { type: 'button', onclick: () => finish(0) },
+                icon('check'), t('Terminar la entrega'))))
+        : null);
     patchDistance(state);
   }
 
@@ -795,7 +838,7 @@ export function viewDeliver({ lineId }) {
 
   function draw() {
     if (!isReady()) {
-      mount(panel, h('div.loading', h('div.spinner.spinner--lg')));
+      mount(panel, h('div.ent-nav__info', h('div.loading', h('div.spinner.spinner--lg'))));
       return;
     }
     const state = now();
@@ -827,6 +870,7 @@ export function viewDeliver({ lineId }) {
     alive = false;
     clearTimeout(undoTimer);
     clearTimeout(restTimer);
+    clearTimeout(swapTimer);
     clearTimeout(roadsTimer);
     paint.cancel();
     for (const stop of stops) { try { stop(); } catch { /* one teardown must not block the rest */ } }

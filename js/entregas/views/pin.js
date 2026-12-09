@@ -106,25 +106,28 @@ export function viewPin({ onIn } = {}) {
     clearInterval(ticker);
     if (wait) ticker = setInterval(() => { if (alive) draw(); }, 1000);
 
-    const key = (label, onClick, extra = '') => h(`button.ent-key${extra}`, {
-      type: 'button', disabled: !!wait, onclick: onClick,
+    const key = (label, onClick, extra = '', name = '') => h(`button.ent-key${extra}`, {
+      type: 'button', disabled: !!wait, onclick: onClick, ...(name ? { 'aria-label': name } : {}),
     }, label);
 
     mount(body,
-      h('div.ent-pin__head',
-        h('span.ent-pin__ico', icon('key')),
+      // The question, on the dark of the bar: it is the first thing read, from arm's length.
+      h('div.ent-pin__hero',
+        h('span.ent-pin__ico', icon('lock')),
         h('h1.ent-pin__h', t('¿Quién entrega?')),
-        h('p.ent-pin__p', t('Escribe tu PIN, el mismo de la cocina.'))),
-      h(`div.ent-dots${shake ? '.is-wrong' : ''}`, Array.from({ length: Math.max(SHORTEST, typed.length) },
-        (unused, i) => h(`span.ent-dot${i < typed.length ? '.is-on' : ''}`))),
-      wait
-        ? alert(t('Demasiados intentos. Espera {n} segundos.', { n: wait }), 'warn')
-        : (problem ? alert(problem, 'bad') : h('div.ent-pin__gap')),
-      h('div.ent-pad',
-        ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => key(digit, () => press(digit))),
-        key(icon('arrowLeft'), rub, '.ent-key--soft'),
-        key('0', () => press('0')),
-        key(icon('check'), () => { clearTimeout(pause); check(true); }, '.ent-key--go')));
+        h('p.ent-pin__p', t('Escribe tu PIN, el mismo de la cocina.')),
+        h(`div.ent-dots${shake ? '.is-wrong' : ''}`, Array.from({ length: Math.max(SHORTEST, typed.length) },
+          (unused, i) => h(`span.ent-dot${i < typed.length ? '.is-on' : ''}`)))),
+      h('div.ent-pin__keys',
+        // One height whether it says something or not: the keys do not move under the thumb.
+        h('div.ent-pin__say', wait
+          ? alert(t('Demasiados intentos. Espera {n} segundos.', { n: wait }), 'warn')
+          : (problem ? alert(problem, 'bad') : null)),
+        h('div.ent-pad',
+          ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => key(digit, () => press(digit))),
+          key(icon('arrowLeft'), rub, '.ent-key--soft', t('Borrar')),
+          key('0', () => press('0')),
+          key(icon('check'), () => { clearTimeout(pause); check(true); }, '.ent-key--go', t('Entrar')))));
   }
 
   const onKey = (event) => {

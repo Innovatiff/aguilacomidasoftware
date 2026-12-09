@@ -20,6 +20,12 @@ import { versionLabel } from '../../version.js';
 import { langSwitch } from '../../ui/lang.js';
 import { t } from '../../lib/i18n.js';
 
+/** Whose app this is, at the top of the door: the mark and the name, on the dark of the bar. */
+const doorSign = () => h('div.ent-door__hero',
+  h('span.ent-door__logo', icon('truck')),
+  h('div.ent-door__name', 'El Águila'),
+  h('div.ent-door__sub', t('Entregas')));
+
 /** What a refused code means, in words. */
 function codeMessage(error) {
   const code = String(error?.code || '');
@@ -126,16 +132,14 @@ export function viewActivate({ code: given = '' } = {}) {
 
   function draw() {
     mount(body,
-      h('div.ent-door__brand',
-        h('span.ent-door__logo', icon('truck')),
-        h('div', h('div.ent-door__name', 'El Águila'), h('div.ent-door__sub', t('Entregas')))),
-      h('div.card.ent-door__card', office ? officeForm() : codeForm()),
+      doorSign(),
+      h('div.ent-door__card', office ? officeForm() : codeForm()),
       h('div.ent-door__foot', langSwitch({ short: true }), h('span', versionLabel())));
     // The code box is the only thing to do on this screen: it has the keyboard.
     if (!office && !busy) body.querySelector('#ent-code')?.focus({ preventScroll: true });
   }
 
-  frame({ title: t('El Águila · Entregas'), body });
+  frame({ title: t('El Águila · Entregas'), bare: true, body });
   draw();
   if (isPhoneCode(typed)) activate();
 }
@@ -151,13 +155,15 @@ export function viewNoAccess({ email = '', offline = false, rulesMissing = false
           t('{email} no está activada para entregas. Pide en la oficina un código de activación para este teléfono.', { email })]);
   frame({
     title: t('El Águila · Entregas'),
+    bare: true,
     body: h('div.ent-door',
-      h('div.card.ent-door__card', h('div.stack.stack-4',
+      doorSign(),
+      h('div.ent-door__card', h('div.stack.stack-4',
         h('div.stack.stack-2',
           h('h1.ent-door__h', words[0]),
           h('p.ent-door__p', words[1])),
         offline || rulesMissing
-          ? button(t('Volver a intentar'), { variant: 'primary', block: true, icon: 'refresh', onClick: onRetry })
+          ? button(t('Volver a intentar'), { variant: 'primary', block: true, size: 'lg', icon: 'refresh', onClick: onRetry })
           : null,
         button(t('Salir de esta cuenta'), { variant: 'ghost', block: true, icon: 'logout', onClick: onLeave })))),
   });

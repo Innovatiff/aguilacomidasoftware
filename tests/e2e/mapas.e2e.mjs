@@ -282,7 +282,7 @@ const iphone = await open(site, {
   userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1',
 });
 await officeIn(iphone);
-await iphone.page.locator('.card', { hasText: 'Libreta 1' }).first().getByRole('button', { name: 'Entregar', exact: true }).click();
+await iphone.page.locator('.ent-trip', { hasText: 'Libreta 1' }).first().getByRole('button', { name: 'Entregar', exact: true }).click();
 await until(async () => /siguiente parada \| 1 de 4 \|.*Mucci Farms \| Casa 1/i.test(await panelOf(iphone)), { ms: 15000 });
 const small = iphone.page.locator('.ent-nav__more a.btn');
 same('on an iPhone the small button opens Apple\'s Maps, driving, to the stop',
@@ -356,7 +356,7 @@ check('trying it says the provider no longer knows it',
 
 const late = await open(site, { path: '/entregas', gps: { ...WHERE.kitchen, acc: 6 } });
 await officeIn(late);
-await late.page.locator('.card', { hasText: 'Libreta 1' }).first().getByRole('button', { name: 'Entregar', exact: true }).click();
+await late.page.locator('.ent-trip', { hasText: 'Libreta 1' }).first().getByRole('button', { name: 'Entregar', exact: true }).click();
 await until(async () => /siguiente parada \| 1 de 4/i.test(await panelOf(late)), { ms: 15000 });
 check('a phone with that key asks once, is refused, and goes on with what it has: the learned road and straight guides',
   await until(() => asked(late, 'route').length === 1, { ms: 10000 })

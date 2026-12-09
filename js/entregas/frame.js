@@ -25,28 +25,40 @@ const host = () => $('#app');
  * @param {Node[]}  [view.actions]   buttons at the right of the bar
  * @param {Node}    view.body
  * @param {Node}    [view.foot]      fixed at the bottom
+ * @param {boolean} [view.bare]      the bar says nothing: the screen under it carries the name
+ *                                   itself, large (the door). With no buttons either, the bar is
+ *                                   only the room the phone's own clock needs.
  */
-export function frame({ title, subtitle, back = false, actions = [], body, foot = null }) {
-  const page = h('main.ent-page', body);
+export function frame({ title, subtitle, back = false, actions = [], body, foot = null, bare = false }) {
   const root = host();
   // The page keeps its place when the same screen is drawn again — a list
   // that jumps to the top every time a stop is saved is a list nobody can use.
   const was = root.querySelector('.ent-page');
-  const keep = was && root.dataset.screen === title ? was.scrollTop : 0;
+  const same = root.dataset.screen === title;
+  const keep = was && same ? was.scrollTop : 0;
   root.dataset.screen = title;
+  // A screen that was not the one showing comes in; one drawn again — a stop
+  // saved, a mark from the other van — is simply there, with nothing moving.
+  const page = h(`main.ent-page${same ? '' : '.ent-page--in'}`, body);
 
   mount(root,
-    h('header.ent-top',
-      back
+    h(`header.ent-top${bare ? '.ent-top--bare' : ''}${bare && !actions.length ? '.ent-top--empty' : ''}`,
+      bare ? null : (back
         ? h('button.ent-top__btn', { type: 'button', 'aria-label': t('Volver'), onclick: () => goBack() }, icon('chevronL'))
-        : h('span.ent-top__mark', icon('truck')),
-      h('div.ent-top__title',
-        h('span.truncate', title),
-        subtitle ? h('span.ent-top__sub.truncate', subtitle) : null),
+        : h('span.ent-top__mark', icon('truck'))),
+      bare
+        ? h('span.sr-only', title)
+        : h('div.ent-top__title',
+            h('span.truncate', title),
+            subtitle ? h('span.ent-top__sub.truncate', subtitle) : null),
+      bare ? h('span.ent-top__gap') : null,
       actions),
     page,
     foot ? h('footer.ent-foot', foot) : null);
   if (keep) page.scrollTop = keep;
+  // Coming in happens once. A screen that fills itself in again without
+  // passing through here — the keypad at every digit — must not do it again.
+  if (!same) setTimeout(() => page.classList.remove('ent-page--in'), 480);
 }
 
 /**
@@ -74,9 +86,15 @@ export function calm(draw) {
   return attempt;
 }
 
-/** A button for the right of the bar. */
-export const barButton = (name, { label, onClick }) =>
-  h('button.ent-top__btn', { type: 'button', 'aria-label': label, title: label, onclick: onClick }, icon(name));
+/**
+ * A button for the right of the bar. With `text` it says what it is as well
+ * as showing it — for the one on a screen that somebody has to find while
+ * driving.
+ */
+export const barButton = (name, { label, text = '', onClick }) =>
+  h(`button.ent-top__btn${text ? '.ent-top__btn--text' : ''}`, {
+    type: 'button', 'aria-label': label, title: label, onclick: onClick,
+  }, icon(name), text ? h('span', text) : null);
 
 /* --- From one screen to the next ---------------------------------------------- */
 

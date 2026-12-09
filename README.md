@@ -1709,6 +1709,57 @@ esperaba). Con una clave de verdad hay que confirmar tres cosas: que el
 satélite carga, que el camino sale cortado en sus tramos, y que su tablero
 cuenta una ruta por pregunta.
 
+### Versión 91: Entregas con cara nueva
+
+Un repaso de diseño de la app de los repartidores. **No cambia lo que hace
+ninguna pantalla** —«Armar la ruta» y «Ver la ruta» funcionan igual, y
+*Entregar* sigue siendo el mapa, una parada y un botón—; cambia cómo se ve, y
+qué tan fácil es de leer y de tocar desde el asiento de la camioneta.
+
+- **Una sola idea de arriba abajo.** El gris oscuro de la barra baja por la
+  pantalla donde se saluda o se pregunta quién es —la puerta, el teclado, el
+  inicio— y lo que hay que hacer sube sobre su borde en una tarjeta blanca.
+  Las tarjetas se separan del fondo con una sombra suave, ya no con una raya.
+  El naranja queda para lo que se toca y para la parada en turno: en el mapa,
+  en el panel de abajo y en la lista del día.
+- **Al abrir.** El instante antes de que la app dibuje su primera pantalla ya
+  no es una página en blanco: es su nombre sobre su propio fondo oscuro, y el
+  teléfono usa ese mismo color al lanzarla.
+- **El teclado del PIN.** La pregunta arriba, grande; las teclas abajo, donde
+  está el pulgar, más grandes, y sin moverse de lugar cuando sale un aviso.
+- **El inicio.** El saludo y el día; la libreta en una tarjeta con sus tres
+  cifras grandes —paradas, bolsas, comidas— y **un** botón grande: *Entregar*,
+  o lo que toque. Debajo, para quien entrega, **«Hoy, en este orden»**: la
+  mañana parada por parada, con las bolsas de cada una —contra eso se carga la
+  camioneta— y, ya en camino, cuáles van entregadas y a qué hora. Es para
+  leer: no tiene botones ni lleva a ningún lado. La oficina, que ve las dos
+  libretas, ve una tarjeta por libreta y no esa lista.
+- **Entregar.** Arriba del panel va el día en pedazos, uno por parada: verdes
+  los entregados, naranja el que toca. La parada trae su número en un círculo
+  naranja igual al que tiene en el mapa. Las bolsas, con su icono, siguen
+  siendo lo primero. Al confirmar, la parada siguiente *entra* —se nota que
+  el panel avanzó solo— y, al llegar a la puerta, el botón grande respira
+  despacio.
+- **El botón grande nunca se va de la pantalla.** El panel tiene ahora dos
+  partes: lo que se lee y lo que se toca. En un teléfono chico, o en una
+  parada con nota de la oficina y nota rápida, lo que se desliza es lo que se
+  lee; *Confirmar entrega* y los dos botones chicos se quedan donde está el
+  pulgar.
+- **«Paradas».** El botón de la lista de todas las paradas, arriba a la
+  derecha, ahora dice qué es además de mostrar el icono.
+- **Poco movimiento.** Una pantalla nueva entra con un movimiento corto, una
+  sola vez; a quien le pidió a su teléfono reducir el movimiento no se le
+  mueve nada.
+
+Revisado pantalla por pantalla a 390×844 y a 375×667 (un iPhone chico). Las
+pruebas de punta a punta comprueban lo que importa de la forma, no sólo del
+texto: que el teclado tiene doce teclas del tamaño de un pulgar y no se
+mueven con el aviso, que el número de la parada es el mismo —y del mismo
+color— que su marca en el mapa, que los pedazos del día avanzan al confirmar,
+que en un teléfono de 360×470 el botón grande y los dos chicos quedan enteros
+y en pantalla aunque la nota haya que deslizarla, y que la lista del día no
+tiene nada que se pueda tocar.
+
 ### Español · English
 
 El panel y la cocina se pueden ver **en español o en inglés**. El botón

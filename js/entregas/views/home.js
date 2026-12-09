@@ -9,7 +9,8 @@
  */
 
 import { h } from '../../lib/dom.js';
-import { button, alert, card, skeletonRows, badge } from '../../ui/kit.js';
+import { icon } from '../../lib/icons.js';
+import { button, alert, skeletonRows, badge } from '../../ui/kit.js';
 import { toastOk, toastBad } from '../../ui/overlay.js';
 import { frame, barButton, go, calm } from '../frame.js';
 import {
@@ -25,7 +26,7 @@ import { openMenu } from './menu.js';
 import { viewBuild } from './build.js';
 import { viewPlan } from './plan.js';
 import { viewDeliver } from './deliver.js';
-import { formatDayLong, capitalize, greeting } from '../../lib/dates.js';
+import { formatDayLong, formatTime, capitalize, greeting } from '../../lib/dates.js';
 import { plural } from '../../lib/format.js';
 import { t } from '../../lib/i18n.js';
 
@@ -43,15 +44,18 @@ export function viewHome({ onStand } = {}) {
     const ride = rideOf(line.id);
     const riding = ride && !ride.finishedAt;
 
-    const facts = [];
-    facts.push(points.total
+    // Whether the stops have a place on the map: said in a line, and in its colour.
+    const placed = points.total
       ? (points.missing
-        ? t('{with} de {total} paradas con ubicación guardada', { with: points.withPoint, total: points.total })
-        : t('{total} paradas, todas con ubicación guardada', { total: points.total }))
-      : t('Esta libreta todavía no tiene ubicaciones.'));
+        ? { tone: 'warn', mark: 'pin', text: t('{with} de {total} paradas con ubicación guardada', { with: points.withPoint, total: points.total }) }
+        : { tone: 'ok', mark: 'check', text: t('{total} paradas, todas con ubicación guardada', { total: points.total }) })
+      : { tone: 'warn', mark: 'pin', text: t('Esta libreta todavía no tiene ubicaciones.') };
 
-    return card(h('div.stack.stack-3',
-      h('div.row.row--between',
+    const count = (number, label, mark) => h('div.ent-load__n',
+      h('strong', String(number)), h('span', icon(mark), label));
+
+    return h('section.ent-trip',
+      h('div.ent-trip__head',
         h('div.ent-line__name', line.name),
         today.day?.finishedAt
           ? badge(t('Entregada hoy'), 'ok', 'check')
@@ -59,18 +63,19 @@ export function viewHome({ onStand } = {}) {
 
       today.counted
         ? h('div.ent-load',
-            h('div.ent-load__n', h('strong', String(mine.length)), h('span', mine.length === 1 ? t('parada hoy') : t('paradas hoy'))),
-            h('div.ent-load__n', h('strong', String(load.bags)), h('span', load.bags === 1 ? t('bolsa') : t('bolsas'))),
-            h('div.ent-load__n', h('strong', String(load.plates)), h('span', load.plates === 1 ? t('comida') : t('comidas'))))
-        : h('p.t-sm.c-soft', t('La cocina todavía no publica lo que lleva hoy cada parada. Se ve aquí en cuanto abran el empaque.')),
+            count(mine.length, mine.length === 1 ? t('parada hoy') : t('paradas hoy'), 'pin'),
+            count(load.bags, load.bags === 1 ? t('bolsa') : t('bolsas'), 'bag'),
+            count(load.plates, load.plates === 1 ? t('comida') : t('comidas'), 'utensils'))
+        : h('p.ent-trip__wait', icon('clock'),
+            h('span', t('La cocina todavía no publica lo que lleva hoy cada parada. Se ve aquí en cuanto abran el empaque.'))),
 
       today.day?.startedAt && mine.length
         ? h('div.ent-progress',
             h('div.ent-progress__bar', h('span', { style: { width: `${Math.round((delivered / mine.length) * 100)}%` } })),
-            h('div.t-sm.c-soft', t('{done} de {total} entregadas', { done: delivered, total: mine.length })))
+            h('div.ent-progress__say', t('{done} de {total} entregadas', { done: delivered, total: mine.length })))
         : null,
 
-      h('p.t-sm.c-soft', facts.join(' · ')),
+      h(`p.ent-trip__fact.is-${placed.tone}`, icon(placed.mark), h('span', placed.text)),
 
       riding ? alert(t('Hay un recorrido sin terminar: {n} guardadas.', {
         n: plural(ride.points.length, 'parada', 'paradas'),
@@ -80,7 +85,30 @@ export function viewHome({ onStand } = {}) {
         points, riding,
         going: !!today.day?.startedAt && !today.day?.finishedAt,
         over: !!today.day?.finishedAt,
-      })));
+      }));
+  }
+
+  /**
+   * The morning, stop by stop: what goes to each door, in the order it is
+   * driven. It is what the van is loaded against — the last door's bags go in
+   * first — and during the day it is where the day stands. Shown for the one
+   * libreta of whoever delivers; read here, done in «Entregar».
+   */
+  function dayList(line) {
+    const today = dayStops(line.id);
+    const mine = carrying(today.stops);
+    if (!today.counted || !mine.length) return null;
+    const next = mine.find((stop) => !stop.done);
+    return h('section.stack.stack-2',
+      h('div.ent-h', t('Hoy, en este orden'), h('span.ent-h__n', String(mine.length))),
+      h('ol.ent-day', mine.map((stop, i) => h(`li.ent-day__stop${stop.done ? '.is-done' : (stop === next ? '.is-next' : '')}`,
+        h('span.ent-day__n', stop.done ? icon('check') : String(i + 1)),
+        h('span.ent-day__what',
+          h('span.ent-day__farm', stop.farm.name),
+          h('span.ent-day__place', stop.place.name || t('Sin ubicación'))),
+        stop.done
+          ? h('span.ent-day__at', formatTime(stop.done.at))
+          : h('span.ent-day__load', stop.load?.bags === 1 ? t('1 bolsa') : t('{n} bolsas', { n: Number(stop.load?.bags) || 0 }))))));
   }
 
   /**
@@ -89,15 +117,17 @@ export function viewHome({ onStand } = {}) {
    * whoever may arm it, arming it is the thing to do; after that, delivering.
    */
   function actions(line, { points, riding, going, over }) {
+    // The one thing to do next is the one big button: as wide as the card and a thumb tall.
+    const big = (primary) => (primary ? { block: true, size: 'lg', className: 'ent-cta' } : {});
     // Delivered already: the day is there to look at, not a thing left to do.
     const deliver = (primary) => button(over ? t('Ver la entrega de hoy') : (going ? t('Seguir entregando') : t('Entregar')), {
-      variant: primary ? (over ? 'soft' : 'primary') : 'ghost', block: primary, size: primary ? 'lg' : undefined,
+      variant: primary ? (over ? 'soft' : 'primary') : 'ghost', ...big(primary),
       icon: over ? 'check' : 'truck',
       disabled: !points.total,
       onClick: () => go(viewDeliver, { lineId: line.id }),
     });
     const build = (primary) => button(riding ? t('Seguir el recorrido') : t('Armar la ruta'), {
-      variant: primary ? 'primary' : 'soft', block: primary, size: primary ? 'lg' : undefined, icon: 'pin',
+      variant: primary ? 'primary' : 'soft', ...big(primary), icon: 'pin',
       onClick: () => go(viewBuild, { lineId: line.id }),
     });
     const look = button(t('Ver la ruta'), { variant: 'ghost', icon: 'route', onClick: () => go(viewPlan, { lineId: line.id }) });
@@ -128,26 +158,35 @@ export function viewHome({ onStand } = {}) {
         }))), stuck ? 'warn' : 'info');
   }
 
+  /**
+   * Who is here and what day it is, on the dark of the bar — and whatever the
+   * screen has to show coming up over its edge, the first card first.
+   */
+  const page = (...parts) => h('div.ent-home',
+    h('div.ent-hero',
+      h('div.ent-hello', me.name ? `${greeting()}, ${me.name.split(' ')[0]}` : greeting()),
+      h('div.ent-hero__day', capitalize(formatDayLong(live.day)))),
+    h('div.ent-home__body', parts));
+
   function body() {
-    if (!isReady()) return h('div.ent-inner', skeletonRows(3));
+    if (!isReady()) return page(h('div.ent-trip', skeletonRows(3)));
     if (live.errors.farms && !live.farms.length) {
-      return h('div.ent-inner', alert(live.errors.farms.code === 'permission-denied'
+      return page(h('div.ent-trip', alert(live.errors.farms.code === 'permission-denied'
         ? t('Este teléfono ya no está activado para entregas. Pide un código nuevo en la oficina.')
-        : t('No se pudieron leer las farmas. Revisa la señal y vuelve a abrir la app.'), 'bad'));
+        : t('No se pudieron leer las farmas. Revisa la señal y vuelve a abrir la app.'), 'bad')));
     }
     const lines = myLines(linesNow());
     for (const line of lines) watchLine(line.id);
 
-    return h('div.ent-inner.stack.stack-4',
-      h('div',
-        h('div.ent-hello', me.name ? `${greeting()}, ${me.name.split(' ')[0]}` : greeting()),
-        h('div.t-sm.c-soft', capitalize(formatDayLong(live.day)))),
+    return page(
       waitingCard(),
       lines.length
         ? lines.map(lineCard)
-        : alert(me.office
+        : h('div.ent-trip', alert(me.office
           ? t('Todavía no hay libretas armadas. Se arman en el panel, en Empaque → Configurar.')
-          : t('No tienes una libreta asignada. Pide en la oficina que te asignen la que vas a entregar.'), 'warn'));
+          : t('No tienes una libreta asignada. Pide en la oficina que te asignen la que vas a entregar.'), 'warn')),
+      // One libreta in hand — somebody delivering: its morning, door by door.
+      lines.length === 1 ? dayList(lines[0]) : null);
   }
 
   const draw = () => frame({

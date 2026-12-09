@@ -92,7 +92,19 @@
     })();
   </script>
 
-  <div id="app"></div>
+  <!-- Lo que se ve el instante antes de que la app dibuje su primera pantalla. -->
+  <div id="app" class="ent">
+    <div class="ent-splash" aria-hidden="true">
+      <span class="ent-door__logo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 16V6a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10"/><path d="M15 9h3.6a1 1 0 0 1 .84.46L21.8 13H15"/>
+          <path d="M21.8 13v3h-1.3M8.5 16H15M3 16h1.5"/><circle cx="6.5" cy="18" r="2"/><circle cx="18.5" cy="18" r="2"/>
+        </svg>
+      </span>
+      <div class="ent-door__name">El Águila</div>
+      <div class="ent-door__sub">Entregas</div>
+    </div>
+  </div>
 
   <noscript>
     <p style="padding:24px;font-family:sans-serif">

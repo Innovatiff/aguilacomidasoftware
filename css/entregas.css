@@ -6,9 +6,23 @@
    thumb, and strong contrast. Everything here is prefixed `ent-` and lives
    under `#app.ent`; none of it reaches the panel or the kitchen, which do not
    load this file.
+
+   How it looks, in three lines. The dark of the bar comes down the screen
+   wherever somebody is being greeted or asked who they are (the door, the
+   keypad, home), and what there is to do comes up over its edge on a white
+   card. Cards stand off the page by a soft shadow, not by a drawn line. And
+   orange is kept for the thing to press and the stop in hand — on the map,
+   in the panel under it, and in the list of the day.
    ========================================================================== */
 
-body[data-mode="delivery"] { background: var(--ink-100); }
+body[data-mode="delivery"] {
+  background: var(--ink-100);
+  /* How a card stands off the page; the bar's dark carried down a screen; the thing to press. */
+  --ent-card: 0 1px 2px rgba(20, 23, 27, .05), 0 8px 24px rgba(20, 23, 27, .07);
+  --ent-dark: linear-gradient(180deg, var(--ink-800) 0%, var(--ink-900) 100%);
+  --ent-go: linear-gradient(180deg, #f8842a 0%, var(--brand-500) 48%, #e66305 100%);
+  --ent-go-sh: inset 0 1px 0 rgba(255, 255, 255, .24), 0 6px 16px rgba(242, 112, 15, .34);
+}
 
 /* One screen tall; the page inside it is what scrolls. A phone-width column
    at every size — on a computer it sits in the middle of the window, because
@@ -23,6 +37,13 @@ body[data-mode="delivery"] { background: var(--ink-100); }
   margin: 0 auto;
   background: var(--bg-sunken);
   box-shadow: 0 0 0 1px var(--ink-150), 0 20px 60px rgba(20, 23, 27, .10);
+}
+
+/* Before the app has drawn anything: its name on its own dark, not a white page. */
+.ent-splash {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  padding-bottom: 12vh;
+  background: var(--ent-dark); color: #fff;
 }
 
 /* --- The bar ------------------------------------------------------------ */
@@ -43,15 +64,28 @@ body[data-mode="delivery"] { background: var(--ink-100); }
   font-size: var(--fs-lg); font-weight: 650; letter-spacing: -.01em; line-height: 1.2;
 }
 .ent-top__sub { font-size: var(--fs-xs); font-weight: 500; color: var(--nav-fg); letter-spacing: 0; }
+.ent-top__gap { flex: 1; }
+/* Nothing to say and nothing to press: only the room the phone's own clock needs. */
+.ent-top--empty { height: var(--safe-top); padding-bottom: 0; }
 .ent-top__btn {
   flex: none;
   display: grid; place-items: center;
   width: 42px; height: 42px; margin-inline: -8px;
   border-radius: var(--r-full);
   color: var(--text-on-dark);
+  touch-action: manipulation;
 }
 .ent-top__btn:active { background: rgba(255, 255, 255, .12); }
 .ent-top__btn svg { width: 22px; height: 22px; }
+/* The one that says what it is: found at a glance, hit without looking twice. */
+.ent-top__btn--text {
+  display: inline-flex; align-items: center; gap: 7px;
+  width: auto; height: 40px; margin-inline: 0 -4px; padding: 0 15px 0 12px;
+  background: rgba(255, 255, 255, .13);
+  font-size: var(--fs-sm); font-weight: 650; letter-spacing: -.005em;
+}
+.ent-top__btn--text:active { background: rgba(255, 255, 255, .22); }
+.ent-top__btn--text svg { width: 19px; height: 19px; }
 .ent-top__mark { flex: none; display: grid; place-items: center; color: var(--brand-400); }
 .ent-top__mark svg { width: 24px; height: 24px; }
 
@@ -65,6 +99,15 @@ body[data-mode="delivery"] { background: var(--ink-100); }
 }
 .ent-inner { padding: var(--s4) var(--s4) var(--s7); }
 
+/* A screen that was not the one showing comes in — what is on it rises a
+   little; the dark it stands on is simply there. Drawn again, nothing moves. */
+@keyframes ent-in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes ent-fade { from { opacity: 0; } }
+.ent-page--in :is(.ent-inner, .ent-home__body, .ent-door__card, .ent-door__foot, .ent-pin__keys, .ent-nav__panel) {
+  animation: ent-in 260ms var(--ease) both;
+}
+.ent-page--in :is(.ent-hero, .ent-door__hero, .ent-pin__hero) > * { animation: ent-fade 320ms var(--ease) both; }
+
 .ent-foot {
   flex: none;
   padding: var(--s3) var(--s4) calc(var(--s3) + var(--safe-bottom));
@@ -73,17 +116,32 @@ body[data-mode="delivery"] { background: var(--ink-100); }
   box-shadow: 0 -6px 18px rgba(20, 23, 27, .05);
 }
 
+/* Buttons here are for a thumb, in a van: rounder, and the main one of a
+   screen taller than the panel's. The orange one has a little depth to it. */
+#app.ent .btn,
+body[data-mode="delivery"] .sheet .btn { border-radius: 14px; touch-action: manipulation; }
+#app.ent .btn--lg,
+body[data-mode="delivery"] .sheet .btn--lg { min-height: 56px; border-radius: 16px; font-size: 1.0625rem; }
+#app.ent .btn--lg svg,
+body[data-mode="delivery"] .sheet .btn--lg svg { width: 20px; height: 20px; }
+#app.ent .btn--sm,
+body[data-mode="delivery"] .sheet .btn--sm { min-height: 38px; border-radius: 11px; }
+#app.ent .btn--primary,
+body[data-mode="delivery"] .sheet .btn--primary { background: var(--ent-go); box-shadow: var(--ent-go-sh); }
+
 /* Toasts clear the button at the bottom instead of the panel's tab bar. */
 body[data-mode="delivery"] .toasts {
   max-width: 560px;
   bottom: calc(92px + var(--safe-bottom) - var(--vh-short, 0px));
 }
-body[data-mode="delivery"] .sheet { max-width: 560px; }
+body[data-mode="delivery"] .toast { border-radius: 14px; font-size: var(--fs-base); }
+body[data-mode="delivery"] .sheet { max-width: 560px; border-radius: 26px 26px 0 0; }
+body[data-mode="delivery"] .sheet__grip { width: 44px; height: 5px; }
 
 .ent-link {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 40px; padding: 0 var(--s2);
-  color: var(--brand-700); font-size: var(--fs-sm); font-weight: 600;
+  min-height: 44px; padding: 0 var(--s2);
+  color: var(--brand-700); font-size: var(--fs-sm); font-weight: 650;
   text-decoration: none; align-self: center;
 }
 .ent-link svg { width: 16px; height: 16px; }
@@ -91,118 +149,236 @@ body[data-mode="delivery"] .sheet { max-width: 560px; }
 
 /* --- The door: activating the phone ---------------------------------------- */
 
-.ent-door {
-  min-height: 100%;
-  display: flex; flex-direction: column; justify-content: center; gap: var(--s5);
-  padding: var(--s6) var(--s4) var(--s7);
+.ent-door { min-height: 100%; display: flex; flex-direction: column; }
+/* Whose app it is, on the bar's own dark — and the card comes up over its edge. */
+.ent-door__hero {
+  position: relative; flex: none;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: var(--s7) var(--s4) 84px;
+  background: var(--ent-dark); color: #fff; text-align: center;
 }
-.ent-door__brand { display: flex; align-items: center; gap: var(--s3); justify-content: center; }
+/* The same dark above it, for a page pulled down past its top. */
+.ent-door__hero::before, .ent-hero::before, .ent-pin__hero::before {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 60vh; background: var(--ink-800);
+}
 .ent-door__logo {
-  display: grid; place-items: center; width: 52px; height: 52px;
-  border-radius: 14px; color: #fff;
-  background: linear-gradient(135deg, var(--brand-400), var(--brand-600));
-  box-shadow: var(--sh-brand);
+  display: grid; place-items: center; width: 72px; height: 72px; margin-bottom: var(--s3);
+  border-radius: 22px; color: #fff;
+  background: linear-gradient(145deg, var(--brand-400), var(--brand-600));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 10px 28px rgba(242, 112, 15, .42);
 }
-.ent-door__logo svg { width: 30px; height: 30px; }
-.ent-door__name { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
-.ent-door__sub { font-size: var(--fs-sm); font-weight: 600; color: var(--text-soft); }
-.ent-door__card { padding: var(--s5); box-shadow: var(--sh-2); }
-.ent-door__h { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -.02em; }
+.ent-door__logo svg { width: 40px; height: 40px; stroke-width: 1.9; }
+.ent-door__name { font-size: 1.75rem; font-weight: 750; letter-spacing: -.03em; line-height: 1.1; }
+.ent-door__sub {
+  font-size: var(--fs-sm); font-weight: 700; letter-spacing: .16em; text-transform: uppercase;
+  color: var(--brand-300);
+}
+.ent-door__card {
+  position: relative; margin: -56px var(--s4) 0; padding: var(--s5);
+  border-radius: 24px; background: var(--surface);
+  box-shadow: 0 2px 4px rgba(20, 23, 27, .05), 0 18px 44px rgba(20, 23, 27, .14);
+}
+.ent-door__h { font-size: var(--fs-xl); font-weight: 750; letter-spacing: -.025em; }
 .ent-door__p { font-size: var(--fs-base); color: var(--text-soft); line-height: 1.5; }
 .ent-door__foot {
   display: flex; align-items: center; justify-content: center; gap: var(--s4);
+  margin-top: auto; padding: var(--s5) var(--s4) calc(var(--s5) + var(--safe-bottom));
   font-size: var(--fs-xs); color: var(--text-faint); font-weight: 600;
 }
 
 /* The code is read off one screen and typed into this one: wide letters,
    well apart, in a face where a zero is not an O. */
 .input.ent-code {
-  height: 64px;
+  height: 66px; border-radius: 16px; border-width: 1.5px;
   text-align: center;
   font-family: var(--font-num);
   font-size: 1.75rem; font-weight: 700; letter-spacing: .14em;
   text-transform: uppercase;
+  background: var(--ink-50);
 }
+.input.ent-code:focus { background: var(--surface); }
 .input.ent-code::placeholder { color: var(--ink-200); letter-spacing: .14em; }
 
-/* --- The keypad --------------------------------------------------------------- */
+/* --- The keypad ---------------------------------------------------------------
+   (`ent-pin` is only the column the two halves stand in: it has no colour, no
+   edge and no shape of its own — see the marks on the map, further down.) */
 
-.ent-pin {
-  min-height: 100%;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: var(--s4);
-  padding: var(--s5) var(--s4) calc(var(--s6) + var(--safe-bottom));
+.ent-pin { min-height: 100%; display: flex; flex-direction: column; }
+.ent-pin__hero {
+  position: relative; flex: 1 1 auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  padding: var(--s2) var(--s4) var(--s6);
+  background: var(--ent-dark); color: #fff; text-align: center;
 }
-.ent-pin__head { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
 .ent-pin__ico {
-  display: grid; place-items: center; width: 46px; height: 46px; border-radius: var(--r-full);
-  background: var(--brand-50); color: var(--brand-600);
+  display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: var(--s2);
+  border-radius: var(--r-full);
+  background: rgba(242, 112, 15, .16); color: var(--brand-400);
 }
-.ent-pin__ico svg { width: 22px; height: 22px; }
-.ent-pin__h { font-size: var(--fs-2xl); font-weight: 700; letter-spacing: -.025em; }
-.ent-pin__p { font-size: var(--fs-base); color: var(--text-soft); }
-.ent-pin__gap { min-height: 44px; }
-.ent-pin .alert { width: 100%; max-width: 340px; }
+.ent-pin__ico svg { width: 24px; height: 24px; }
+.ent-pin__h { font-size: var(--fs-2xl); font-weight: 750; letter-spacing: -.03em; line-height: 1.12; }
+.ent-pin__p { font-size: var(--fs-base); color: #aab3bf; }
 
-.ent-dots { display: flex; gap: var(--s3); justify-content: center; min-height: 18px; }
+.ent-dots { display: flex; gap: 14px; justify-content: center; min-height: 18px; margin-top: var(--s4); }
 .ent-dot {
   width: 16px; height: 16px; border-radius: var(--r-full);
-  border: 2px solid var(--ink-300); background: transparent;
-  transition: background 120ms var(--ease), border-color 120ms var(--ease);
+  border: 2px solid rgba(255, 255, 255, .46); background: transparent;
+  transition: background 120ms var(--ease), border-color 120ms var(--ease), transform 120ms var(--ease);
 }
-.ent-dot.is-on { background: var(--brand-500); border-color: var(--brand-500); }
+.ent-dot.is-on { background: var(--brand-500); border-color: var(--brand-500); transform: scale(1.12); }
 .ent-dots.is-wrong { animation: ent-shake 420ms var(--ease); }
-.ent-dots.is-wrong .ent-dot { border-color: var(--bad-500); }
+.ent-dots.is-wrong .ent-dot { border-color: #ff8a8a; }
 @keyframes ent-shake {
   20% { transform: translateX(-9px); } 40% { transform: translateX(8px); }
   60% { transform: translateX(-6px); } 80% { transform: translateX(4px); }
 }
 
+/* The keys at the bottom, where the thumb is; the question takes what is left above. */
+.ent-pin__keys {
+  flex: none; display: flex; flex-direction: column; align-items: center;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4) calc(var(--s6) + var(--safe-bottom));
+}
+/* What the keypad has to say — a wrong number, a rest — in a place kept for it. */
+.ent-pin__say { display: grid; align-items: center; width: 100%; max-width: 340px; min-height: 64px; }
 .ent-pad {
   display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s3);
   width: 100%; max-width: 340px;
 }
 .ent-key {
-  min-height: 68px;
+  min-height: 72px;
   display: grid; place-items: center;
-  border: 1px solid var(--border-strong); border-radius: var(--r-lg);
+  border: 0; border-radius: 20px;
   background: var(--surface); color: var(--text);
-  font-size: 1.625rem; font-weight: 650;
-  box-shadow: var(--sh-1);
+  font-size: 1.75rem; font-weight: 600; font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 2px rgba(20, 23, 27, .07), 0 4px 12px rgba(20, 23, 27, .06);
   touch-action: manipulation;
+  transition: transform 90ms var(--ease), background 90ms var(--ease);
 }
-.ent-key:active:not(:disabled) { background: var(--ink-100); transform: scale(.97); }
+.ent-key:active:not(:disabled) { background: var(--ink-100); transform: scale(.95); box-shadow: none; }
 .ent-key:disabled { opacity: .45; }
-.ent-key svg { width: 26px; height: 26px; }
-.ent-key--soft { background: var(--ink-50); color: var(--text-soft); box-shadow: none; }
-.ent-key--go { background: var(--brand-500); border-color: var(--brand-500); color: #fff; box-shadow: var(--sh-brand); }
+.ent-key svg { width: 28px; height: 28px; }
+.ent-key--soft { background: transparent; color: var(--ink-500); box-shadow: none; }
+.ent-key--soft:active:not(:disabled) { background: var(--ink-150); }
+.ent-key--go { background: var(--ent-go); color: #fff; box-shadow: var(--ent-go-sh); }
 .ent-key--go:active:not(:disabled) { background: var(--brand-600); }
+.ent-key--go svg { stroke-width: 2.6; }
 
 /* --- Home ---------------------------------------------------------------------- */
 
-.ent-hello { font-size: var(--fs-2xl); font-weight: 700; letter-spacing: -.025em; line-height: 1.15; }
-.ent-line__name { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -.02em; }
-
-.ent-load { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s2); }
-.ent-load__n {
-  display: flex; flex-direction: column; gap: 2px;
-  padding: var(--s3); border-radius: var(--r-md); background: var(--ink-50);
+.ent-home { min-height: 100%; display: flex; flex-direction: column; }
+/* Who is here and what day it is, on the dark of the bar. */
+.ent-hero {
+  position: relative; flex: none;
+  padding: var(--s2) var(--s4) 72px;
+  background: var(--ent-dark); color: var(--text-on-dark);
 }
-.ent-load__n strong { font-size: var(--fs-2xl); font-weight: 700; letter-spacing: -.03em; line-height: 1; }
-.ent-load__n span { font-size: var(--fs-xs); font-weight: 600; color: var(--text-soft); }
+/* A little of the kitchen's orange, low in the corner the card comes up over. */
+.ent-hero::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(85% 130% at 100% 100%, rgba(242, 112, 15, .26), transparent 62%);
+}
+.ent-hero > * { position: relative; z-index: 1; }
+.ent-hello { font-size: 1.75rem; font-weight: 750; letter-spacing: -.03em; line-height: 1.12; color: #fff; overflow-wrap: anywhere; }
+.ent-hero__day { margin-top: 5px; font-size: var(--fs-base); font-weight: 500; color: #aab3bf; }
+.ent-home__body {
+  position: relative; z-index: 1; flex: 1;
+  display: flex; flex-direction: column; gap: var(--s4);
+  margin-top: -56px; padding: 0 var(--s4) calc(var(--s7) + var(--safe-bottom));
+}
+
+/* A libreta: what it carries today, and the one thing to do with it. */
+.ent-trip {
+  display: flex; flex-direction: column; gap: var(--s4);
+  padding: var(--s5) var(--s4) var(--s4);
+  border-radius: 24px; background: var(--surface);
+  box-shadow: 0 2px 4px rgba(20, 23, 27, .05), 0 14px 36px rgba(20, 23, 27, .12);
+}
+.ent-trip + .ent-trip { box-shadow: var(--ent-card); }
+.ent-trip__head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 28px; }
+.ent-trip__head .badge { padding: 5px 11px; font-size: 12px; }
+.ent-trip__head .badge svg { width: 13px; height: 13px; }
+.ent-line__name { font-size: var(--fs-xl); font-weight: 750; letter-spacing: -.025em; line-height: 1.15; overflow-wrap: anywhere; }
+
+/* The three counts: figures to be read from the driver's seat, with a hairline between them. */
+.ent-load { display: grid; grid-template-columns: repeat(3, 1fr); }
+.ent-load__n {
+  display: flex; flex-direction: column; gap: 7px; min-width: 0;
+  padding: 2px 0 2px var(--s4); border-left: 1px solid var(--border);
+}
+.ent-load__n:first-child { padding-left: 0; border-left: 0; }
+.ent-load__n strong {
+  font-size: 2.375rem; font-weight: 750; letter-spacing: -.045em; line-height: .92;
+  font-variant-numeric: tabular-nums;
+}
+.ent-load__n span {
+  display: flex; align-items: center; gap: 5px; min-width: 0;
+  font-size: var(--fs-sm); font-weight: 600; color: var(--text-soft); white-space: nowrap;
+}
+.ent-load__n span svg { flex: none; width: 15px; height: 15px; color: var(--brand-500); }
+
+.ent-trip__wait, .ent-trip__fact {
+  display: flex; align-items: flex-start; gap: var(--s2); margin: 0;
+  font-size: var(--fs-sm); line-height: 1.45; color: var(--text-soft);
+}
+.ent-trip__wait svg, .ent-trip__fact svg { flex: none; width: 16px; height: 16px; margin-top: 1.5px; }
+.ent-trip__fact { font-weight: 550; }
+.ent-trip__fact.is-ok svg { color: var(--ok-500); }
+.ent-trip__fact.is-warn { color: var(--warn-600); }
 
 .ent-progress { display: flex; flex-direction: column; gap: var(--s2); }
-.ent-progress__bar { height: 10px; border-radius: var(--r-full); background: var(--ink-150); overflow: hidden; }
+.ent-progress__bar { height: 8px; border-radius: var(--r-full); background: var(--ink-100); overflow: hidden; }
 .ent-progress__bar span {
   display: block; height: 100%; border-radius: var(--r-full); background: var(--ok-500);
   transition: width 320ms var(--ease);
 }
+.ent-progress__say { font-size: var(--fs-sm); font-weight: 650; color: var(--ink-600); }
+
+/* The one big button of a libreta. */
+#app.ent .btn.ent-cta {
+  min-height: 62px; border-radius: 18px;
+  font-size: 1.1875rem; font-weight: 750; letter-spacing: -.01em;
+}
+#app.ent .btn.ent-cta svg { width: 24px; height: 24px; }
+
+/* The morning, door by door: a line down the numbers, in the order they are driven. */
+.ent-day {
+  list-style: none; margin: 0; padding: var(--s2) var(--s4);
+  border-radius: 20px; background: var(--surface); box-shadow: var(--ent-card);
+}
+.ent-day__stop { position: relative; display: flex; align-items: center; gap: var(--s3); min-height: 58px; padding: 6px 0; }
+.ent-day__stop::before {
+  content: ""; position: absolute; left: 15px; top: 0; bottom: 0; width: 2px; background: var(--ink-150);
+}
+.ent-day__stop:first-child::before { top: 50%; }
+.ent-day__stop:last-child::before { bottom: 50%; }
+.ent-day__stop:only-child::before { display: none; }
+.ent-day__n {
+  position: relative; z-index: 1; flex: none; display: grid; place-items: center;
+  width: 32px; height: 32px; border-radius: var(--r-full);
+  background: var(--ink-800); color: #fff;
+  font-size: var(--fs-sm); font-weight: 700; font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 4px var(--surface);
+}
+.ent-day__n svg { width: 16px; height: 16px; stroke-width: 2.6; }
+.ent-day__stop.is-next .ent-day__n { background: var(--brand-500); }
+.ent-day__stop.is-done .ent-day__n { background: var(--ok-500); }
+.ent-day__what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ent-day__farm { font-size: 12px; font-weight: 600; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ent-day__place { font-size: var(--fs-md); font-weight: 650; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ent-day__stop.is-done .ent-day__place { color: var(--ink-500); }
+.ent-day__load {
+  flex: none; padding: 5px 11px; border-radius: var(--r-full); background: var(--ink-50);
+  font-size: var(--fs-sm); font-weight: 650; color: var(--ink-700); white-space: nowrap;
+}
+.ent-day__at { flex: none; font-size: var(--fs-sm); font-weight: 650; color: var(--ok-600); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* --- Lists of stops ------------------------------------------------------------- */
 
 .ent-h {
   display: flex; align-items: center; gap: var(--s2);
-  font-size: var(--fs-xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  padding-left: 2px;
+  font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
   color: var(--text-soft);
 }
 .ent-h__n {
@@ -212,45 +388,49 @@ body[data-mode="delivery"] .sheet { max-width: 560px; }
 
 .ent-list {
   display: flex; flex-direction: column;
-  border: 1px solid var(--border); border-radius: var(--r-lg);
-  background: var(--surface); overflow: hidden;
+  border-radius: 18px; background: var(--surface); overflow: hidden;
+  box-shadow: var(--ent-card);
 }
+/* On a sheet, which is white already, a list is marked off by a line instead. */
+.sheet .ent-list { border: 1px solid var(--border); box-shadow: none; }
 .ent-stop {
   display: flex; align-items: center; gap: var(--s3);
-  width: 100%; min-height: 64px; padding: var(--s3) var(--s4);
+  width: 100%; min-height: 66px; padding: var(--s3) var(--s4);
   text-align: left; background: var(--surface); color: var(--text);
   touch-action: manipulation;
 }
-.ent-stop + .ent-stop { border-top: 1px solid var(--border); }
+.ent-stop + .ent-stop { border-top: 1px solid var(--ink-100); }
 .ent-stop:active { background: var(--ink-50); }
 .ent-stop > svg { width: 18px; height: 18px; flex: none; color: var(--ink-300); }
 .ent-stop__n {
   flex: none; display: grid; place-items: center;
-  width: 34px; height: 34px; border-radius: var(--r-full);
+  width: 36px; height: 36px; border-radius: var(--r-full);
   background: var(--ink-800); color: #fff;
-  font-size: var(--fs-sm); font-weight: 700;
+  font-size: var(--fs-base); font-weight: 700; font-variant-numeric: tabular-nums;
 }
-.ent-stop__n svg { width: 17px; height: 17px; }
+.ent-stop__n svg { width: 18px; height: 18px; }
 .ent-stop__n--todo { background: var(--brand-50); color: var(--brand-600); }
 .ent-stop__n--ok { background: var(--ok-500); }
+.ent-stop__n--ok svg { stroke-width: 2.6; }
 .ent-stop__what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.ent-stop__farm { font-size: var(--fs-xs); font-weight: 600; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ent-stop__farm { font-size: 12px; font-weight: 600; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ent-stop__place { font-size: var(--fs-md); font-weight: 650; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ent-stop__load { font-size: var(--fs-xs); color: var(--text-soft); }
-.ent-stop__meta { flex: none; font-size: var(--fs-xs); font-weight: 600; color: var(--text-soft); text-align: right; line-height: 1.35; }
+.ent-stop__load { font-size: 12px; color: var(--text-soft); }
+.ent-stop__meta { flex: none; font-size: 12px; font-weight: 600; color: var(--text-soft); text-align: right; line-height: 1.35; font-variant-numeric: tabular-nums; }
 .ent-stop.is-done .ent-stop__place { color: var(--ink-600); }
 .ent-stop.is-off { opacity: .7; }
 
 .ent-start {
   display: flex; align-items: center; gap: var(--s3);
   padding: var(--s3) var(--s4);
-  border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface);
+  border-radius: 18px; background: var(--surface);
+  box-shadow: var(--ent-card);
 }
 .ent-start__ico {
-  flex: none; display: grid; place-items: center; width: 38px; height: 38px;
-  border-radius: 10px; background: var(--ink-800); color: #fff;
+  flex: none; display: grid; place-items: center; width: 40px; height: 40px;
+  border-radius: 12px; background: var(--ink-800); color: #fff;
 }
-.ent-start__ico svg { width: 19px; height: 19px; }
+.ent-start__ico svg { width: 20px; height: 20px; }
 
 .ent-off summary {
   min-height: 44px; display: flex; align-items: center;
@@ -258,47 +438,23 @@ body[data-mode="delivery"] .sheet { max-width: 560px; }
 }
 .ent-off[open] summary { margin-bottom: var(--s2); }
 
-/* --- The next stop ---------------------------------------------------------------- */
-
-.ent-next {
-  display: flex; flex-direction: column; gap: var(--s3);
-  padding: var(--s5) var(--s4) var(--s4);
-  border-radius: var(--r-xl);
-  background: var(--surface);
-  border: 2px solid var(--brand-500);
-  box-shadow: var(--sh-2);
+/* «Ver la ruta» is the panel's own piece (js/ui/route-plan.js, drawn there with
+   a line round each card): here its cards stand off the page as the rest do. */
+#app.ent .rp__sum, #app.ent .rp__frame, #app.ent .rp__list {
+  border: 0; border-radius: 18px; box-shadow: var(--ent-card);
 }
-.ent-next__top { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
-.ent-next__tag {
-  font-size: var(--fs-xs); font-weight: 700; letter-spacing: .07em; text-transform: uppercase;
-  color: var(--brand-700);
-}
-.ent-next__of { font-size: var(--fs-sm); font-weight: 600; color: var(--text-soft); }
-.ent-next__farm { font-size: var(--fs-base); font-weight: 600; color: var(--text-soft); margin-bottom: -8px; }
-.ent-next__place { font-size: 1.875rem; font-weight: 700; letter-spacing: -.03em; line-height: 1.12; overflow-wrap: anywhere; }
-.ent-next__load { display: flex; flex-wrap: wrap; gap: var(--s2); }
-.ent-next__load span {
-  display: inline-flex; align-items: baseline; gap: 6px;
-  padding: 6px var(--s3); border-radius: var(--r-full); background: var(--ink-50);
-  font-size: var(--fs-sm); font-weight: 600; color: var(--ink-600);
-}
-.ent-next__load strong { font-size: var(--fs-lg); font-weight: 700; color: var(--text); }
-.ent-next__nopoint { display: flex; flex-direction: column; gap: var(--s2); }
-.ent-next__go { display: grid; grid-template-columns: 1fr 1.5fr; gap: var(--s2); }
-.ent-next__go > :only-child { grid-column: 1 / -1; }
-.ent-next__go .btn { min-height: 58px; font-size: var(--fs-lg); text-decoration: none; }
-.ent-next__go .btn svg { width: 22px; height: 22px; }
+#app.ent .rp__row + .rp__row { border-top-color: var(--ink-100); }
 
 /* --- Reading the GPS ---------------------------------------------------------------- */
 
 .ent-gps {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
-  min-height: 132px; padding: var(--s4);
-  border-radius: var(--r-lg); background: var(--ink-50); color: var(--text-soft);
+  min-height: 136px; padding: var(--s4);
+  border-radius: 20px; background: var(--ink-50); color: var(--text-soft);
   text-align: center;
 }
-.ent-gps__acc { font-size: 2.75rem; font-weight: 700; letter-spacing: -.04em; line-height: 1; font-variant-numeric: tabular-nums; }
-.ent-gps__label { font-size: var(--fs-sm); font-weight: 600; }
+.ent-gps__acc { font-size: 3rem; font-weight: 750; letter-spacing: -.045em; line-height: 1; font-variant-numeric: tabular-nums; }
+.ent-gps__label { font-size: var(--fs-base); font-weight: 650; }
 .ent-gps--ok   { background: var(--ok-50);   color: var(--ok-600); }
 .ent-gps--warn { background: var(--warn-50); color: var(--warn-600); }
 .ent-gps--bad  { background: var(--bad-50);  color: var(--bad-600); }
@@ -307,36 +463,50 @@ body[data-mode="delivery"] .sheet { max-width: 560px; }
 
 .ent-pick {
   display: flex; flex-direction: column;
-  border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden;
+  border: 1px solid var(--border); border-radius: 18px; overflow: hidden;
   max-height: 44dvh; overflow-y: auto;
 }
 .ent-pick__row {
   display: grid; grid-template-columns: 1fr auto; grid-template-areas: "main chev" "sub chev";
   align-items: center; column-gap: var(--s3);
-  width: 100%; min-height: 58px; padding: var(--s2) var(--s4);
+  width: 100%; min-height: 60px; padding: var(--s2) var(--s4);
   text-align: left; background: var(--surface);
+  touch-action: manipulation;
 }
-.ent-pick__row + .ent-pick__row { border-top: 1px solid var(--border); }
+.ent-pick__row + .ent-pick__row { border-top: 1px solid var(--ink-100); }
 .ent-pick__row:active:not(:disabled) { background: var(--ink-50); }
 .ent-pick__row:disabled { opacity: .5; }
 .ent-pick__row svg { grid-area: chev; width: 18px; height: 18px; color: var(--ink-300); }
 .ent-pick__main { grid-area: main; font-size: var(--fs-md); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ent-pick__sub { grid-area: sub; font-size: var(--fs-xs); color: var(--text-soft); }
-.ent-pick__title { font-size: var(--fs-xl); font-weight: 700; letter-spacing: -.02em; }
+.ent-pick__sub { grid-area: sub; font-size: 12px; color: var(--text-soft); }
+.ent-pick__title { font-size: var(--fs-xl); font-weight: 750; letter-spacing: -.025em; }
 
 /* Narrow phones: the three counts and the keypad keep their shape. */
 @media (max-width: 359px) {
-  .ent-key { min-height: 60px; }
-  .ent-next__place { font-size: 1.625rem; }
-  .ent-load__n strong { font-size: var(--fs-xl); }
+  .ent-key { min-height: 62px; }
+  .ent-load__n strong { font-size: 2rem; }
+  .ent-load__n { padding-left: var(--s3); }
+  .ent-hello { font-size: 1.5rem; }
 }
 /* A short screen (a phone on its side, a small phone with the keyboard up):
-   the keypad gives up its air before it gives up a row. */
-@media (max-height: 640px) {
-  .ent-pin { justify-content: flex-start; gap: var(--s3); padding-top: var(--s4); }
+   the keypad gives up its air before it gives up a row, and the door its sign. */
+@media (max-height: 700px) {
+  .ent-pin__hero { padding-bottom: var(--s5); }
   .ent-pin__ico { display: none; }
-  .ent-key { min-height: 56px; }
-  .ent-pin__gap { min-height: 8px; }
+  .ent-pin__keys { gap: var(--s2); padding-top: var(--s2); padding-bottom: calc(var(--s4) + var(--safe-bottom)); }
+  .ent-pin__say { min-height: 52px; }
+  .ent-key { min-height: 60px; }
+  .ent-door__hero { padding-top: var(--s3); padding-bottom: 72px; }
+  .ent-door__logo { width: 56px; height: 56px; border-radius: 18px; margin-bottom: var(--s2); }
+  .ent-door__logo svg { width: 32px; height: 32px; }
+  .ent-door__name { font-size: 1.5rem; }
+}
+@media (max-height: 560px) {
+  .ent-pin__hero { padding-bottom: var(--s3); }
+  .ent-pin__p { display: none; }
+  .ent-dots { margin-top: var(--s2); }
+  .ent-pin__say { min-height: 0; }
+  .ent-key { min-height: 52px; }
 }
 
 /* ==========================================================================
@@ -371,6 +541,7 @@ body[data-mode="delivery"] .sheet { max-width: 560px; }
   display: grid; place-items: center; width: 52px; height: 52px;
   border-radius: var(--r-full); background: var(--surface); color: #1a73e8;
   box-shadow: 0 2px 10px rgba(20, 23, 27, .28);
+  touch-action: manipulation;
 }
 .ent-nav__locate svg { width: 26px; height: 26px; }
 .ent-nav__locate:active { background: var(--ink-50); }
@@ -437,51 +608,99 @@ body[data-mode="delivery"] .sheet { max-width: 560px; }
 
 /* --- The panel ------------------------------------------------------------ */
 
+/* Two parts, one over the other: what there is to read, and what there is to
+   press. When a stop has more to say than the screen has room for, the first
+   is what scrolls — the button stays where the thumb is. */
 .ent-nav__panel {
-  position: relative; z-index: 1; flex: none;
+  position: relative; z-index: 1; flex: 0 1 auto; min-height: 0;
+  display: flex; flex-direction: column;
+  max-height: 72%;
+  margin-top: -16px; padding: 14px 0 calc(var(--s3) + var(--safe-bottom));
+  background: var(--surface); border-radius: 22px 22px 0 0;
+  box-shadow: 0 -8px 28px rgba(20, 23, 27, .18);
+}
+.ent-nav__info {
+  flex: 0 1 auto; min-height: 0;
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 0 var(--s4) var(--s3);
+  overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+}
+.ent-nav__info > * { flex: none; }
+.ent-nav__act {
+  position: relative; flex: none;
   display: flex; flex-direction: column; gap: var(--s2);
-  max-height: 64%; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
-  margin-top: -16px; padding: var(--s3) var(--s4) calc(var(--s3) + var(--safe-bottom));
-  background: var(--surface); border-radius: 20px 20px 0 0;
-  box-shadow: 0 -6px 22px rgba(20, 23, 27, .16);
+  padding: 0 var(--s4);
+}
+/* Whatever is still to be read slips under the button softly, not cut off by
+   a line. It lies over the last of the part above — which is empty there. */
+.ent-nav__act::before {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: var(--s3); pointer-events: none;
+  background: linear-gradient(to top, var(--surface), rgba(255, 255, 255, 0));
 }
 .ent-nav__panel .loading { padding: var(--s6) 0; }
 
-.ent-nav__bar { display: flex; flex-direction: column; gap: 6px; }
+/* The day at the top of it: a piece a stop, or — past a couple of dozen — one bar. */
+.ent-nav__bar { display: flex; flex-direction: column; gap: 7px; }
+.ent-nav__segs { display: flex; gap: 3px; height: 6px; }
+.ent-nav__segs span { flex: 1; min-width: 0; border-radius: var(--r-full); background: var(--ink-150); transition: background 320ms var(--ease); }
+.ent-nav__segs span.is-done { background: var(--ok-500); }
+.ent-nav__segs span.is-now { background: var(--brand-500); }
 .ent-nav__barline { height: 6px; border-radius: var(--r-full); background: var(--ink-150); overflow: hidden; }
 .ent-nav__barline span { display: block; height: 100%; border-radius: var(--r-full); background: var(--ok-500); transition: width 320ms var(--ease); }
-.ent-nav__count { display: flex; justify-content: space-between; gap: var(--s3); font-size: var(--fs-sm); color: var(--text-soft); }
+.ent-nav__count { display: flex; justify-content: space-between; gap: var(--s3); font-size: var(--fs-sm); color: var(--text-soft); font-variant-numeric: tabular-nums; }
 .ent-nav__count strong { color: var(--text); font-weight: 650; }
 
 /* One height whatever it says, so the map does not jump when "850 m" becomes "Llegaste". */
 .ent-nav__top { display: flex; align-items: center; gap: var(--s2); min-height: 32px; }
-.ent-nav__tag { font-size: var(--fs-xs); font-weight: 750; letter-spacing: .07em; text-transform: uppercase; color: var(--brand-700); }
-.ent-nav__of { font-size: var(--fs-sm); font-weight: 600; color: var(--text-soft); }
-.ent-nav__far { margin-left: auto; font-size: var(--fs-md); font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ent-nav__farm { font-size: var(--fs-base); font-weight: 600; color: var(--text-soft); margin-bottom: -6px; }
-.ent-nav__place { font-size: 1.75rem; font-weight: 750; letter-spacing: -.03em; line-height: 1.12; overflow-wrap: anywhere; }
+.ent-nav__tag { font-size: 12px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; color: var(--brand-700); }
+.ent-nav__of { font-size: var(--fs-sm); font-weight: 600; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.ent-nav__far {
+  margin-left: auto; padding: 4px 11px; border-radius: var(--r-full); background: var(--ink-50);
+  font-size: var(--fs-base); font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.ent-nav__far:empty { display: none; }
+
+/* Which door: its number as the map shows it, and its name as big as the panel allows. */
+.ent-nav__who { display: flex; align-items: center; gap: var(--s3); }
+.ent-nav__num {
+  flex: none; display: grid; place-items: center; width: 46px; height: 46px;
+  border-radius: var(--r-full); background: var(--brand-500); color: #fff;
+  box-shadow: 0 0 0 5px rgba(242, 112, 15, .18);
+  font-size: 1.25rem; font-weight: 750; line-height: 1; font-variant-numeric: tabular-nums;
+}
+/* Drawn, not written: the number is already said in "3 de 7", once. */
+.ent-nav__num::before { content: attr(data-n); }
+.ent-nav__num[data-n=""] { display: none; }
+.ent-nav__name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ent-nav__farm { font-size: var(--fs-base); font-weight: 600; color: var(--text-soft); overflow-wrap: anywhere; }
+.ent-nav__place { font-size: 1.75rem; font-weight: 750; letter-spacing: -.03em; line-height: 1.1; overflow-wrap: anywhere; }
 
 /* At the door: the panel says so, in the colour of "done". */
-.ent-nav__panel.is-here .ent-nav__far {
-  padding: 3px 12px; border-radius: var(--r-full); background: var(--ok-500); color: #fff; font-size: var(--fs-base);
+.ent-nav__panel.is-here .ent-nav__far { background: var(--ok-500); color: #fff; }
+
+/* The panel moved on to another stop by itself: that stop comes in. */
+@keyframes ent-swap { from { opacity: 0; transform: translateY(12px); } }
+.ent-nav__panel.is-swapping :is(.ent-nav__top, .ent-nav__who, .ent-nav__qty, .ent-onote, .ent-qnote) {
+  animation: ent-swap 340ms var(--ease) both;
 }
 
 /* What to leave: the bags first, because the bags are what is carried to the door. */
 .ent-nav__qty { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--s2); }
 .ent-nav__qty span {
-  display: inline-flex; align-items: baseline; gap: 6px;
-  padding: 6px 12px; border-radius: var(--r-md); background: var(--ink-50);
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 44px; padding: 4px 13px; border-radius: 13px; background: var(--ink-50);
   font-size: var(--fs-sm); font-weight: 600; color: var(--text-soft);
 }
-.ent-nav__qty strong { font-size: var(--fs-lg); font-weight: 750; color: var(--text); }
-.ent-nav__qty .ent-nav__bags { background: var(--ink-800); color: rgba(255, 255, 255, .82); font-size: var(--fs-base); }
+.ent-nav__qty strong { font-size: var(--fs-lg); font-weight: 750; color: var(--text); font-variant-numeric: tabular-nums; }
+.ent-nav__qty .ent-nav__bags { background: var(--ink-800); color: rgba(255, 255, 255, .84); font-size: var(--fs-base); padding-left: 11px; }
 .ent-nav__qty .ent-nav__bags strong { font-size: 1.5rem; color: #fff; }
+.ent-nav__qty .ent-nav__bags svg { width: 20px; height: 20px; flex: none; color: var(--brand-400); }
 .ent-nav__nocount { margin: 0; font-size: var(--fs-sm); line-height: 1.4; color: var(--text-soft); }
 
 /* The office's note: grey, with a lock — it is read here, not written. */
 .ent-onote {
   display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left;
-  padding: var(--s2) var(--s3); border-radius: var(--r-md);
+  padding: 9px var(--s3); border-radius: 14px;
   background: var(--ink-50); border: 1px solid var(--border); color: var(--text);
 }
 .ent-onote__head, .ent-qnote__head {
@@ -501,7 +720,7 @@ body[data-mode="delivery"] .sheet { max-width: 560px; }
 /* The drivers' own note: the yellow of a note stuck on the dashboard. */
 .ent-qnote {
   display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left;
-  padding: var(--s2) var(--s3); border-radius: var(--r-md);
+  padding: 9px var(--s3); border-radius: 14px;
   background: #fff7d6; border: 1px solid #f0dc8a; color: var(--text);
 }
 .ent-qnote__head { color: #8a6a00; }
@@ -512,39 +731,53 @@ body[data-mode="delivery"] .sheet { max-width: 560px; }
 .ent-qnote:active, .ent-onote:active { filter: brightness(.97); }
 
 /* The one button. */
-.ent-go {
-  min-height: 68px; margin-top: 2px; border-radius: 18px;
+#app.ent .btn.ent-go {
+  min-height: 68px; border-radius: 20px;
   font-size: 1.3125rem; font-weight: 750; letter-spacing: -.01em;
-  box-shadow: var(--sh-brand);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), 0 8px 20px rgba(242, 112, 15, .38);
 }
-.ent-go svg { width: 26px; height: 26px; stroke-width: 2.6; }
+#app.ent .btn.ent-go svg { width: 26px; height: 26px; stroke-width: 2.6; }
+/* At the door it asks to be pressed: a slow breath, nothing that flashes. */
+@keyframes ent-breathe {
+  50% { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), 0 8px 20px rgba(242, 112, 15, .38), 0 0 0 7px rgba(242, 112, 15, .18); }
+}
+.ent-nav__panel.is-here:not(.is-resting) .ent-go { animation: ent-breathe 2s ease-in-out infinite; }
 /* Resting a moment after a stop was confirmed: the next one is not confirmed by the same tap. */
 .ent-nav__panel.is-resting .ent-go { opacity: .55; }
 
-/* And the two small ones under it. */
-.ent-nav__more { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
-.ent-nav__more .btn { min-height: 46px; text-decoration: none; }
+/* And the two small ones under it: there, and quiet about it. */
+.ent-nav__more { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s2); }
+#app.ent .ent-nav__more .btn { min-width: 0; min-height: 50px; padding: 0 var(--s3); text-decoration: none; }
+#app.ent .ent-nav__more .btn--ghost { --btn-bg: var(--ink-50); --btn-bd: transparent; --btn-fg: var(--ink-800); }
+#app.ent .ent-nav__more .btn svg { width: 19px; height: 19px; color: var(--ink-500); }
+#app.ent .ent-nav__more .btn--soft svg { color: inherit; }
 
 /* Just confirmed, and the way to take it back. */
 .ent-nav__undo {
   display: flex; align-items: center; justify-content: space-between; gap: var(--s3);
-  padding: 6px 6px 6px var(--s3); border-radius: var(--r-md);
+  padding: 6px 6px 6px var(--s3); border-radius: 14px;
   background: var(--ok-50); color: var(--ok-600); font-size: var(--fs-sm); font-weight: 650;
 }
 .ent-nav__undone { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ent-nav__undone svg { flex: none; width: 16px; height: 16px; }
 .ent-nav__undo button {
-  flex: none; padding: 7px 12px; border-radius: var(--r-sm);
+  flex: none; min-height: 36px; padding: 7px 13px; border-radius: 10px;
   background: var(--surface); color: var(--text); font-weight: 700; border: 1px solid var(--border);
+  touch-action: manipulation;
 }
 
-.ent-nav__alldone { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) 0; }
-.ent-nav__doneico {
-  flex: none; display: grid; place-items: center; width: 52px; height: 52px;
-  border-radius: var(--r-full); background: var(--ok-500); color: #fff;
+/* Everything handed over: said large, in the middle, in the colour of "done". */
+.ent-nav__alldone {
+  display: flex; flex-direction: column; align-items: center; gap: var(--s3);
+  padding: var(--s3) 0 var(--s2); text-align: center;
 }
-.ent-nav__doneico svg { width: 28px; height: 28px; stroke-width: 2.6; }
-.ent-nav__alldone .ent-nav__farm { margin: 2px 0 0; }
+.ent-nav__doneico {
+  flex: none; display: grid; place-items: center; width: 60px; height: 60px;
+  border-radius: var(--r-full); background: var(--ok-500); color: #fff;
+  box-shadow: 0 0 0 8px var(--ok-50);
+}
+.ent-nav__doneico svg { width: 30px; height: 30px; stroke-width: 2.8; }
+.ent-nav__alldone .ent-nav__farm { margin: 4px 0 0; }
 
 /* With the map open, a toast goes over the map: never over the button. */
 body.ent-mapping .toasts {
@@ -552,8 +785,27 @@ body.ent-mapping .toasts {
 }
 
 /* A short phone: the house's name gives a little, the button does not. */
-@media (max-height: 640px) {
+@media (max-height: 700px) {
+  .ent-nav__panel { max-height: 74%; padding-top: var(--s3); }
+  .ent-nav__info { gap: var(--s2); }
   .ent-nav__place { font-size: 1.5rem; }
-  .ent-go { min-height: 60px; }
-  .ent-nav__panel { max-height: 68%; }
+  .ent-nav__num { width: 40px; height: 40px; font-size: 1.125rem; }
+  #app.ent .btn.ent-go { min-height: 62px; }
+  #app.ent .ent-nav__more .btn { min-height: 46px; }
+  .ent-nav__qty span { min-height: 40px; }
+  .ent-nav__doneico { width: 50px; height: 50px; }
+}
+
+/* An iPhone of the narrower kind: what a stop carries still goes on one line,
+   and the two small buttons still say all of what they say. */
+@media (max-width: 389px) {
+  .ent-nav__qty { gap: 6px; }
+  .ent-nav__qty span { gap: 5px; padding: 4px 10px; }
+  .ent-nav__qty .ent-nav__bags { padding-left: 9px; }
+  #app.ent .ent-nav__more .btn { gap: 6px; padding: 0 var(--s2); font-size: var(--fs-sm); }
+}
+
+/* Somebody who asked their phone for less movement gets none of it. */
+@media (prefers-reduced-motion: reduce) {
+  .ent-page--in *, .ent-nav__panel.is-swapping *, .ent-nav__panel.is-here .ent-go { animation: none !important; }
 }

@@ -35,7 +35,8 @@ async function officeIn(app) {
   return until(async () => (await app.text()).includes('Libreta 1'), { ms: 12000 });
 }
 
-const card = (app, name) => app.page.locator('.card', { hasText: name }).first();
+/** A libreta's card on the app's home. */
+const card = (app, name) => app.page.locator('.ent-trip', { hasText: name }).first();
 
 /** Stands at a place and saves it from the list on the build screen. */
 async function saveStop(app, key, label, button = 'Guardar este punto') {
@@ -241,14 +242,38 @@ same('the keypad is drawn on the page itself: no colour, no border and no shape 
     const look = getComputedStyle(document.querySelector('.ent-pin'));
     return [look.backgroundColor, look.borderTopWidth, look.borderRadius, look.display];
   }), ['rgba(0, 0, 0, 0)', '0px', '0px', 'flex']);
+check('what stood on the page before the app drew anything is gone', (await phone.page.locator('.ent-splash').count()) === 0);
+/** Where the keypad's keys are, and the dark block with the question over them. */
+const keypad = () => phone.page.evaluate(() => {
+  const box = (one) => one.getBoundingClientRect();
+  const bar = box(document.querySelector('.ent-top'));
+  const hero = box(document.querySelector('.ent-pin__hero'));
+  const keys = [...document.querySelectorAll('.ent-key')].map(box);
+  return {
+    joined: Math.abs(hero.top - bar.bottom) < 1,
+    dark: getComputedStyle(document.querySelector('.ent-pin__hero')).backgroundImage.includes('gradient'),
+    keys: keys.length,
+    big: keys.every((one) => one.height >= 60 && one.width >= 80),
+    under: keys.every((one) => one.top >= hero.bottom),
+    onScreen: keys.every((one) => one.bottom <= window.innerHeight),
+    first: Math.round(keys[0].top),
+  };
+});
+await sleep(600);
+const pad = await keypad();
+same('the question is on the dark of the bar, and under it twelve keys a thumb can hit, all on the screen',
+  [pad.joined, pad.dark, pad.keys, pad.big, pad.under, pad.onScreen], [true, true, 12, true, true, true]);
 
 const key = (digit) => phone.page.locator('.ent-key', { hasText: new RegExp(`^${digit}$`) }).click();
 const typePin = async (pin) => { for (const digit of pin) await key(digit); };
 
 await typePin('1111');
+check('the screen came in once: a digit typed does not make it come in again',
+  !(await phone.page.locator('.ent-page').evaluate((page) => page.classList.contains('ent-page--in'))));
 await phone.page.locator('.ent-key--go').click();
 check('a number that is nobody\'s is refused',
   await until(() => phone.says('Ese PIN no es de nadie que entregue')));
+same('and saying so does not move the keys from under the thumb', (await keypad()).first, pad.first);
 check('and nothing of the app opened', !(await phone.says('Libreta 1')));
 
 await typePin('4821');
@@ -263,6 +288,23 @@ same('and cannot arm or change the route',
     await phone.page.getByRole('button', { name: 'Entregar', exact: true }).count()], [0, 1]);
 same('nothing on the screen leads to the panel',
   await phone.page.locator('a[href]').evaluateAll((links) => links.map((a) => a.getAttribute('href'))), []);
+same('the greeting is on the dark of the bar, the libreta\'s card comes up over its edge, and its one big button is a thumb tall',
+  await phone.page.evaluate(() => {
+    const box = (one) => one.getBoundingClientRect();
+    const hero = document.querySelector('.ent-hero');
+    const trip = box(document.querySelector('.ent-trip'));
+    const big = box(document.querySelector('.ent-trip .ent-cta'));
+    return [getComputedStyle(hero).backgroundImage.includes('gradient'), getComputedStyle(hero.querySelector('.ent-hello')).color,
+      trip.top < box(hero).bottom && trip.top > box(hero.querySelector('.ent-hero__day')).bottom, big.height >= 60, big.width > 300];
+  }), [true, 'rgb(255, 255, 255)', true, true, true]);
+/** The day on the home screen, a line a door. */
+const dayRows = (app) => app.page.locator('.ent-day__stop').evaluateAll((rows) => rows
+  .map((row) => `${row.className.replace('ent-day__stop', '').trim()}: ${row.innerText.replace(/\s*\n\s*/g, ' | ')}`));
+same('under it, the morning door by door in the order it is driven, with the bags for each — the first one marked as next',
+  await dayRows(phone), ['is-next: 1 | Mucci Farms | Casa 1 | 1 bolsa', ': 2 | Berry Fields | Campo Sur | 1 bolsa',
+    ': 3 | Mucci Farms | Casa 2 | 1 bolsa', ': 4 | Mucci Farms | Bloque Norte | 1 bolsa']);
+same('that list is read, not pressed: nothing in it is a button or a link',
+  await phone.page.locator('.ent-day button, .ent-day a').count(), 0);
 await shot(phone, '06-courier-home');
 
 // The route, looked at: read only.
@@ -326,6 +368,21 @@ check('the screen is simple: one big button and two small ones',
     return big.height >= 60 && big.width > 300 && small.every((height) => height < big.height);
   }));
 check('the map frames the van and the first stop by itself', await inView(phone));
+same('the stop in hand wears the number, the colour and the size of its mark on the map',
+  await phone.page.evaluate(() => {
+    const badge = document.querySelector('.ent-nav__num');
+    const mark = document.querySelector('.ent-mark--next');
+    const box = badge.getBoundingClientRect();
+    return [badge.dataset.n, mark.innerText.trim(), getComputedStyle(badge, '::before').content,
+      getComputedStyle(badge).backgroundColor === getComputedStyle(mark).backgroundColor, Math.round(box.width), Math.round(box.height)];
+  }), ['1', '1', '"1"', true, 46, 46]);
+/** The day at the top of the panel: one piece a stop. */
+const pieces = () => phone.page.locator('.ent-nav__segs span').evaluateAll((all) => all.map((one) => one.className || 'todo'));
+same('the day is a row of pieces, one a stop: nothing handed over yet, the first one in hand', await pieces(), ['is-now', 'todo', 'todo', 'todo']);
+same('the list of every stop is behind a button that says what it is',
+  [await phone.page.getByRole('button', { name: 'Todas las paradas' }).innerText(),
+    await phone.page.getByRole('button', { name: 'Todas las paradas' }).evaluate((one) => Math.round(one.getBoundingClientRect().height) >= 40)],
+  ['Paradas', true]);
 await sleep(700);
 await shot(phone, '07-deliver-map');
 
@@ -351,6 +408,8 @@ check('confirming writes the stop down: when, by whom, and where the phone was',
 check('and the next stop comes up by itself, with what is left',
   await until(async () => /1 de 4 entregadas \| Quedan 3 bolsas.*siguiente parada \| 2 de 4 \|.*Berry Fields \| Campo Sur/i.test(await panelText())),
   await panelText());
+same('the row of the day moved on with it, and so did the number on the stop', [await pieces(),
+  await phone.page.locator('.ent-nav__num').getAttribute('data-n')], [['is-done', 'is-now', 'todo', 'todo'], '2']);
 // A second tap meant for the first stop must not confirm the second.
 await go().click();
 await sleep(400);
@@ -467,6 +526,23 @@ same('with nothing to type into', await phone.sheet().locator('textarea, input')
 await phone.sheet().locator('.sheet__head button').click();
 await sleep(500);
 await shot(phone, '10-deliver-office-note');
+
+// A small phone, and a stop with a lot to say: what is read is what scrolls, never the button.
+await phone.page.setViewportSize({ width: 360, height: 470 });
+await sleep(500);
+same('on a small phone the note may have to be scrolled to, but the big button and the two small ones are whole and on the screen',
+  await phone.page.evaluate(() => {
+    const box = (one) => one.getBoundingClientRect();
+    const info = document.querySelector('.ent-nav__info');
+    const panel = box(document.querySelector('.ent-nav__panel'));
+    const big = box(document.querySelector('.ent-go'));
+    const small = [...document.querySelectorAll('.ent-nav__more .btn')].map(box);
+    const whole = (one) => one.top >= panel.top && one.bottom <= window.innerHeight && one.left >= 0 && one.right <= window.innerWidth;
+    return [info.scrollHeight > info.clientHeight, getComputedStyle(info).overflowY, whole(big), small.length, small.every(whole),
+      big.height >= 60, box(document.querySelector('.ent-nav__mapwrap')).height >= 100];
+  }), [true, 'auto', true, 2, true, true, true]);
+await phone.page.setViewportSize({ width: 390, height: 844 });
+await sleep(500);
 // A note for today only, and then none at all.
 await seed({ 'clients/c5': { ...eva, notes: '', notaDelDia: 'Recoge su hermano', notaDelDiaOn: DAY } });
 check('a note for today is said as today\'s',
@@ -532,6 +608,11 @@ today = await until(async () => { const found = await dayNow(); return found?.fi
 check('finishing closes the day\'s delivery', today && Object.keys(today.done).length === 4 && today.finishedAt >= today.startedAt,
   JSON.stringify(today));
 check('and goes back to the libreta, marked as delivered', await until(() => phone.says('Entregada hoy')), await phone.text());
+check('with the morning, door by door, all of it ticked and timed',
+  await until(async () => {
+    const rows = await dayRows(phone);
+    return rows.length === 4 && rows.every((row) => /^is-done: [^|]+ \| [^|]+ \| \d{1,2}:\d{2}/.test(row));
+  }), JSON.stringify(await dayRows(phone)));
 await shot(phone, '12-courier-done');
 
 // Opened again: the road is on the phone, nobody is asked for it twice.
@@ -631,6 +712,8 @@ await seed({
 });
 const second = await open(site, { path: '/entregas', gps: { ...WHERE.kitchen, acc: 5 } });
 await officeIn(second);
+same('the office, with both libretas in hand, sees a card for each and no door-by-door list',
+  [await second.page.locator('.ent-trip').count(), await second.page.locator('.ent-day').count()], [2, 0]);
 await card(second, 'Libreta 2').getByRole('button', { name: 'Entregar', exact: true }).click();
 const secondPanel = async () => (await second.page.locator('.ent-nav__panel').innerText()).replace(/\s*\n\s*/g, ' | ');
 check('on any phone, any morning after, the stop comes with the distance by that road and the time it takes',

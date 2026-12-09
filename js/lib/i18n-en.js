@@ -2584,6 +2584,9 @@ export const EN = {
   "Con una clave de Esri: vista de satélite y caminos por carretera desde el primer día": "With an Esri key: satellite view, and roads from the first day",
   "Esri contestó, pero sin un camino junto a la cocina. Revisa que el punto de la cocina esté bien guardado.": "Esri answered, but with no road next to the kitchen. Check that the kitchen’s point is saved in the right place.",
   "Caminos por carretera: listos. De prueba se pidió un camino corto junto a la cocina y llegó: {km} · {time}.": "Roads: ready. As a trial a short road next to the kitchen was asked for and it came back: {km} · {time}.",
+  "Paradas": "Stops",
+  "Hoy, en este orden": "Today, in this order",
+  "Entregas con cara nueva: inicio con la carga del día parada por parada, teclado más grande y el botón de confirmar siempre a la mano": "A new look for Entregas: the day’s load stop by stop on the home screen, a bigger keypad, and the confirm button always within reach",
 };
 
 /** Sentences the panel wrote to the database earlier, with their variable parts. */

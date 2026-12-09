@@ -82,7 +82,7 @@ section('The office arms a route, with yesterday\'s rules');
 
 const office = await open(site, { path: '/entregas', gps: { ...WHERE.kitchen, acc: 5 } });
 check('the office signs in to the delivery app', await officeIn(office));
-await office.page.locator('.card', { hasText: 'Libreta 1' }).getByRole('button', { name: 'Armar la ruta' }).click();
+await office.page.locator('.ent-trip', { hasText: 'Libreta 1' }).getByRole('button', { name: 'Armar la ruta' }).click();
 await until(() => office.says('Salida: la cocina'));
 await office.page.locator('.ent-start').getByRole('button', { name: 'Guardar aquí' }).click();
 await until(async () => (await office.sheet().innerText()).includes('±'));
