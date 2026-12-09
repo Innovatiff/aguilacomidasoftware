@@ -12,6 +12,11 @@
  * and connected to the emulators the moment it starts, and every address that
  * is not this machine is blocked outright. A mistake in a test cannot touch
  * anybody's data.
+ *
+ * Nor the map provider: its addresses are answered here by a pretend one
+ * (tests/esri-fake.mjs) that knows three keys — a good one, one it does not
+ * know, and one made without the roads box ticked — and every question put to
+ * it is written down for the script to read (`app.esri`).
  */
 
 import http from 'node:http';
@@ -19,6 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { fakeSolve, fakeAbout, fakeTile, fakeTileRefusal } from '../esri-fake.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(HERE, '../..');
@@ -214,10 +220,11 @@ let browser = null;
  * @param {string} [how.lang]      'es' | 'en'
  * @param {boolean}  [how.worker]  true: the service worker runs, as on a real phone. Off by default,
  *                                 so every other script sees the files as they are on disk, never a kept copy.
+ * @param {string} [how.userAgent] what the browser says it is (an iPhone, to see what an iPhone is shown)
  */
 export async function open(site, {
   path: where = '/entregas', viewport = { width: 390, height: 844 }, gps = { lat: 42.05, lng: -82.6, acc: 6 },
-  lang = 'es', offlineHosts = [], map = true, worker = false,
+  lang = 'es', offlineHosts = [], map = true, worker = false, userAgent = '',
 } = {}) {
   browser = browser || await chromium.launch({
     // A second lock under the routing below: no name but this machine's is
@@ -231,6 +238,7 @@ export async function open(site, {
     locale: 'es-MX',
     timezoneId: 'America/Toronto',
     serviceWorkers: worker ? 'allow' : 'block',
+    ...(userAgent ? { userAgent } : {}),
     ...(gps ? { geolocation: { latitude: gps.lat, longitude: gps.lng, accuracy: gps.acc ?? 6 }, permissions: ['geolocation'] } : {}),
   });
   const blocked = [];
@@ -238,6 +246,9 @@ export async function open(site, {
   const tiles = [];
   const signal = { down: false };
   const SHIMS = shims(reach(worker));
+  // The pretend map provider: every question put to it, and two ways to make it misbehave.
+  const esri = [];
+  const provider = { down: false, lost: [] };
 
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
@@ -253,6 +264,39 @@ export async function open(site, {
       const isReal = url.pathname.includes(`/${SDK_VERSION}/`);
       const body = isReal ? fs.readFileSync(path.join(SDK, name)) : SHIMS[name];
       if (body) return route.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body });
+    }
+    if (/(^|\.)arcgis\.com$/.test(url.hostname)) {
+      const referer = route.request().headers().referer || '';
+      const json = (body) => route.fulfill({
+        // A refusal comes as "200 OK" with the reason inside, as theirs does.
+        status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body),
+      });
+      if (url.hostname === 'route-api.arcgis.com' && url.pathname.endsWith('/Route_World/solve')) {
+        const form = new URLSearchParams(route.request().postData() || url.search);
+        let stops = 0;
+        try { stops = JSON.parse(form.get('stops')).features.length; } catch { /* asked wrong */ }
+        esri.push({ kind: 'route', token: form.get('token') || '', stops, best: form.get('findBestSequence'), referer });
+        if (provider.down) return route.abort('failed');
+        return json(fakeSolve(form, { lost: provider.lost }));
+      }
+      if (url.hostname === 'ibasemaps-api.arcgis.com') {
+        const token = url.searchParams.get('token') || '';
+        const square = /\/tile\/(\d+)\/(\d+)\/(\d+)$/.exec(url.pathname);
+        esri.push({ kind: square ? 'tile' : 'about', token, referer, path: url.pathname });
+        if (provider.down) return route.abort('failed');
+        if (!square) return json(fakeAbout(token));
+        const refused = fakeTileRefusal(token);
+        if (refused) {
+          return route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(refused) });
+        }
+        return route.fulfill({
+          status: 200, contentType: 'image/svg+xml', headers: { 'access-control-allow-origin': '*', 'cache-control': 'max-age=86400' },
+          body: fakeTile(square[1], square[2], square[3]),
+        });
+      }
+      // Any other address of theirs is one this app has no business asking.
+      esri.push({ kind: 'other', token: '', referer, path: url.href });
+      return route.abort('blockedbyclient');
     }
     if (/(^|\.)project-osrm\.org$|^routing\.openstreetmap\.de$/.test(url.hostname)) {
       // No routing server is ever asked: anything sent to one is written down, for the script to fail on.
@@ -296,7 +340,7 @@ export async function open(site, {
   await page.goto(site.origin + where);
 
   return {
-    page, context, errors, blocked, asked, tiles,
+    page, context, errors, blocked, asked, tiles, esri, provider,
     /** The words on the screen, one line. */
     text: async (selector = '#app') => (await page.locator(selector).innerText()).replace(/\s*\n\s*/g, ' | '),
     /** Whether the screen says this, whatever the stylesheet did to its capitals. */

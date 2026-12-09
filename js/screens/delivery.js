@@ -18,6 +18,10 @@
  *
  *   **Hoy** — where each van is: which stops were handed over, when, by whom.
  *
+ *   **Mapa** — optional: the kitchen's own key with a map provider, for the
+ *   satellite picture and for roads nobody has driven yet. Pasted here, by
+ *   whoever made the account, and nowhere else.
+ *
  * None of it works until the database has been told about Entregas — the new
  * rules pasted in Firebase. Until then this screen says so, and says how.
  */
@@ -46,7 +50,11 @@ import { lineOf, ABILITIES, duplicatePins } from '../lib/packing.js';
 import { phoneLogin, showPhoneCode } from '../lib/pin.js';
 import { qrMatrix } from '../lib/qr.js';
 import { routePlan, kmWords, driveWords } from '../ui/route-plan.js';
-import { formatTime, formatDayShort, dayOf, today } from '../lib/dates.js';
+import {
+  watchMapKey, saveMapKey, removeMapKey, checkMapKey, daysLeft, forgetRoads,
+} from '../data/maps.js';
+import { looksLikeKey, tidyKey } from '../lib/esri.js';
+import { formatTime, formatDayShort, formatDayLong, dayOf, today } from '../lib/dates.js';
 import { errorText, saved } from '../firebase.js';
 import { t } from '../lib/i18n.js';
 
@@ -130,6 +138,8 @@ function liveDelivery(paint) {
     // The drivers' quick notes by stop — and whether the database answered for
     // them at all: its rules can be a version behind the app.
     notes: {}, notesRefused: false,
+    // The kitchen's key with the map provider, if it has one.
+    maps: { key: '', expires: '', credit: '' },
     refused: false, failure: null,
   };
   const perLine = new Map();
@@ -162,6 +172,8 @@ function liveDelivery(paint) {
       if (error?.code === 'permission-denied') state.notesRefused = true;
       paint();
     }),
+    // No key, or a database that will not say: the map as it has always been.
+    watchMapKey((maps) => { state.maps = maps; paint(); }, () => {}),
   ];
 
   return {
@@ -284,6 +296,7 @@ export function renderDelivery() {
     const lines = live.setup.lines || [];
     return h('div.stack.stack-5',
       live.notesRefused ? rulesCard({ notesOnly: true }) : null,
+      keyWarning(),
       h('div.stack.stack-3', sectionLabel(t('La app')), appCard()),
 
       h('div.stack.stack-3',
@@ -295,6 +308,10 @@ export function renderDelivery() {
         h('p.rnote', t('La ruta de cada libreta se arma desde la app: alguien la recorre una vez y guarda la ubicación de cada parada parado ahí. Después, aquí o en el teléfono, se pide el mejor orden.')),
         kitchenRow(),
         lines.length ? h('div.dv-grid', lines.map(routeCard)) : null),
+
+      h('div.stack.stack-3',
+        sectionLabel(t('Mapa: satélite y caminos')),
+        mapCard()),
 
       h('div.stack.stack-3',
         sectionLabel(t('Repartidores · {n}', { n: couriers().length }), h('button.btn.btn--soft.btn--sm', {
@@ -331,6 +348,202 @@ export function renderDelivery() {
         h('div.btn-group',
           copyButton(t('Copiar la dirección'), url),
           h('a.btn.btn--ghost', { href: url, target: '_blank', rel: 'noopener' }, icon('truck'), t('Abrir la app'))))));
+  }
+
+  /* --- The map provider's key ------------------------------------------------------- */
+
+  /**
+   * What the provider said the last time a key was tried from this screen,
+   * and which key that was: `{ key, result }`. Shown only for the key that is
+   * saved now — what was said of the one before it is about another key.
+   */
+  let keyTried = null;
+  const triedNow = () => (keyTried && keyTried.key === live.maps.key ? keyTried.result : null);
+
+  /**
+   * Waits for a write the office is watching — and, unlike `saved()`, lets a
+   * refusal be heard. A key that looked saved and was not would be an
+   * afternoon lost wondering why no phone shows the satellite.
+   */
+  const written = (write, ms = 8000) => Promise.race([write, new Promise((resolve) => { setTimeout(resolve, ms); })]);
+
+  /**
+   * The address to write in the key's «Referrers»: this site and nothing else.
+   * Their own example: `https://*.your-app.com` covers `your-app.com` too.
+   */
+  function referrerHint() {
+    const host = location.hostname.replace(/^www\./, '');
+    return host.split('.').length === 2 ? `https://*.${host}` : `https://${location.host}`;
+  }
+
+  /** "Vence el 8 dic 2027 (faltan 364 días)." — or that it already has. */
+  function expiryWords(expires) {
+    const left = daysLeft(expires, store.day || today());
+    if (left === null) return '';
+    // With its year: a key lasts a year, and "8 dic" a year from now is not this one.
+    const day = formatDayLong(expires);
+    if (left < 0) return t('Venció el {day}.', { day });
+    if (left === 0) return t('Vence hoy.');
+    return left === 1
+      ? t('Vence el {day} (falta 1 día).', { day })
+      : t('Vence el {day} (faltan {n} días).', { day, n: left });
+  }
+
+  /** Said at the top of the screen when the key is about to stop working, or has. */
+  function keyWarning() {
+    const { key, expires } = live.maps;
+    const left = key ? daysLeft(expires, store.day || today()) : null;
+    if (left === null || left > 21) return null;
+    return alert(left < 0
+      ? t('La clave del mapa venció: el satélite y los caminos por carretera dejaron de salir (todo lo demás sigue igual). Haz una nueva en Esri y ponla abajo, en «Mapa».')
+      : t('La clave del mapa está por vencer. {when} Haz una nueva en Esri y ponla abajo, en «Mapa», para que el satélite y los caminos no se interrumpan.', { when: expiryWords(expires) }),
+    left < 0 ? 'bad' : 'warn');
+  }
+
+  /** What the provider said about a key, in the office's words. */
+  function tryWords(result) {
+    const why = (problem) => {
+      if (problem.kind === 'key') return t('Esri no reconoce esa clave. Cópiala completa, sin espacios; si ya venció, haz una nueva.');
+      if (problem.kind === 'refused') return t('Esri la rechazó desde este sitio: al crearla faltó marcar esa casilla, en «Referrers» no quedó la dirección de este sitio, o ya se acabó lo gratis de este mes.');
+      if (problem.kind === 'offline') return t('no se pudo preguntar a Esri. Revisa la conexión e inténtalo otra vez.');
+      if (problem.kind === 'noroute') return t('Esri contestó, pero sin un camino junto a la cocina. Revisa que el punto de la cocina esté bien guardado.');
+      return problem.message || t('Esri contestó algo que no se entiende.');
+    };
+    const lines = [result.satellite === 'ok'
+      ? { ok: true, text: t('Vista de satélite: lista.') }
+      : { ok: false, text: t('Vista de satélite: {why}', { why: why(result.satellite) }) }];
+    if (result.roads === 'ok') {
+      // The road that came back, said: it is the proof that they answered, and that the answer was read.
+      lines.push({
+        ok: true,
+        text: result.trial
+          ? t('Caminos por carretera: listos. De prueba se pidió un camino corto junto a la cocina y llegó: {km} · {time}.', {
+              km: kmWords(result.trial.m), time: driveWords(result.trial.s),
+            })
+          : t('Caminos por carretera: listos.'),
+      });
+    }
+    else if (result.roads === 'untried') lines.push({ ok: true, text: t('Caminos por carretera: se prueban en cuanto esté guardado el punto de la cocina.') });
+    else lines.push({ ok: false, text: t('Caminos por carretera: {why}', { why: why(result.roads) }) });
+    return h('div.dv-key__try', lines.map((line) => h(`div.dv-key__line${line.ok ? '.is-ok' : '.is-bad'}`,
+      icon(line.ok ? 'check' : 'alert'), h('span', line.text))));
+  }
+
+  /**
+   * Whether a try says the key is worth saving: something of it works, or what
+   * does not work is a box left unticked — not a key they do not know, and not
+   * a moment with no connection, when nothing can be told.
+   */
+  const usable = (result) => [result.satellite, result.roads].some((one) => one === 'ok')
+    || ![result.satellite, result.roads].some((one) => one?.kind === 'key' || one?.kind === 'offline');
+
+  /** Where the key is typed. A sheet: the screen under it redraws with every change in the database. */
+  function keySheet() {
+    const hint = referrerHint();
+    const keyBox = input({ id: 'dv-mapkey', type: 'password', autocomplete: 'off', placeholder: t('Pega aquí la clave (API key)') });
+    keyBox.setAttribute('autocapitalize', 'off');
+    keyBox.setAttribute('spellcheck', 'false');
+    const dateBox = input({ id: 'dv-mapkey-date', type: 'date', value: live.maps.expires || '' });
+    const said = h('div');
+
+    return sheet({
+      title: t('Clave del mapa (Esri)'),
+      build: (close) => h('div.stack.stack-4',
+        h('details.dv-key__how', { open: !live.maps.key },
+          h('summary', t('Cómo sacar la clave (unos 5 minutos)')),
+          h('ol.dv-steps',
+            h('li', t('Entra a location.arcgis.com y crea la cuenta gratis («Create a free account»). No agregues tarjeta ni actives «pay-as-you-go»: así la cuenta no puede cobrar nada.')),
+            h('li', t('En el tablero toca «My portal». Luego: Content → My content → New item → Developer credentials → API key credentials → Next.')),
+            h('li', t('«Where will you use these credentials?»: elige «Public application» → Next. Después «No item access» → Next.')),
+            h('li', t('«Privileges»: marca sólo tres casillas. En Basemaps: «Basemap styles service» y «Static basemap tiles». En Routing: «Routing». Ninguna otra → Next.')),
+            h('li', t('«Expiration date»: la fecha más lejana que deje (un año). «Referrers»: escribe la dirección de abajo → Next.')),
+            h('li', t('Ponle un título (El Águila) → Next → Next. Elige «Generate the API key and go to item details page» → Next y copia la clave: sólo se muestra esa vez. Pégala aquí.'))),
+          h('div.dv-key__ref',
+            h('span.t-xs.c-soft', t('Para «Referrers»:')),
+            h('code.dv-url', hint),
+            copyButton(t('Copiar'), hint, { variant: 'ghost' }))),
+        field({ label: t('Clave de Esri'), control: keyBox, id: 'dv-mapkey' }),
+        field({
+          label: t('Vence el'), control: dateBox, id: 'dv-mapkey-date',
+          hint: t('La fecha que pusiste en «Expiration date». Sirve para avisarte aquí tres semanas antes.'),
+        }),
+        said,
+        asyncButton(t('Probar y guardar'), {
+          variant: 'primary', size: 'lg', block: true, icon: 'check', busyLabel: t('Probando…'),
+          onClick: async () => {
+            const typed = tidyKey(keyBox.value);
+            if (!looksLikeKey(typed)) {
+              toastBad(t('Eso no parece una clave de Esri: es un texto largo, sin espacios. Cópiala completa.'));
+              return;
+            }
+            const result = await checkMapKey(typed, { near: live.base?.kitchen });
+            if (!usable(result)) { said.replaceChildren(tryWords(result)); return; }
+            try {
+              await written(saveMapKey({ key: typed, expires: dateBox.value, credit: result.credit }, author()));
+            } catch (error) { toastBad(errorText(error)); return; }
+            keyTried = { key: typed, result };
+            close(true);
+            toastOk(result.satellite === 'ok' && result.roads === 'ok'
+              ? t('Clave guardada: los teléfonos ya pueden ver el satélite y los caminos.')
+              : t('Clave guardada. Mira en la tarjeta qué quedó listo y qué no.'));
+            paint();
+          },
+        })),
+    });
+  }
+
+  function mapCard() {
+    const { key, expires } = live.maps;
+    if (!key) {
+      return card(h('div.stack.stack-3',
+        h('div.row', { style: { gap: 'var(--s3)', alignItems: 'flex-start' } },
+          h('span.dv-ico', icon('layers')),
+          h('div',
+            h('div.w-700', t('Vista de satélite y caminos desde el primer día')),
+            h('p.t-sm.c-soft', { style: { lineHeight: '1.5', marginTop: '2px' } },
+              t('Opcional. Con una cuenta gratis de Esri (un proveedor de mapas) el mapa de Entregar puede mostrar la vista de satélite, dibujar el camino por carretera desde el primer día y medir «Buscar el mejor orden» por carretera. Sin ella todo sigue como hasta ahora.')))),
+        h('div.btn-group',
+          button(t('Poner la clave de Esri'), { variant: 'soft', icon: 'plus', onClick: keySheet }))));
+    }
+
+    const left = daysLeft(expires, store.day || today());
+    return card(h('div.stack.stack-3',
+      h('div.row', { style: { gap: 'var(--s3)', alignItems: 'flex-start' } },
+        h(`span.dv-ico${left !== null && left < 0 ? '.dv-ico--warn' : ''}`, icon('layers')),
+        h('div',
+          h('div.w-700', t('Clave de Esri guardada')),
+          h('p.t-sm.c-soft', { style: { lineHeight: '1.5', marginTop: '2px' } },
+            [t('Termina en …{tail}.', { tail: key.slice(-4) }), expiryWords(expires)
+              || t('No se anotó cuándo vence: las claves de Esri duran un año como mucho.')].join(' ')))),
+      triedNow() ? tryWords(triedNow()) : null,
+      h('p.t-xs.c-faint', { style: { lineHeight: '1.5' } },
+        t('A Esri se le piden cuadros de mapa y el camino entre las coordenadas de la cocina y de las paradas; no se le envían nombres, clientes ni pedidos. Mientras no actives «pay-as-you-go» en esa cuenta no puede cobrar: si un mes se acaba lo gratis, el satélite y los caminos se detienen hasta el mes siguiente y la app sigue como antes.')),
+      h('div.btn-group',
+        asyncButton(t('Probar la clave'), {
+          variant: 'soft', icon: 'refresh', busyLabel: t('Probando…'),
+          onClick: async () => {
+            keyTried = { key, result: await checkMapKey(key, { near: live.base?.kitchen }) };
+            paint();
+          },
+        }),
+        button(t('Cambiar la clave'), { variant: 'ghost', onClick: keySheet }),
+        button(t('Quitar la clave'), {
+          variant: 'ghost',
+          onClick: async () => {
+            const sure = await confirm({
+              title: t('Quitar la clave del mapa'),
+              message: t('El mapa de Entregar vuelve a las calles de siempre y a los caminos que las camionetas ya aprendieron. Se puede volver a poner cuando quieras.'),
+              confirmLabel: t('Sí, quitarla'), cancelLabel: t('Dejarla'),
+            });
+            if (!sure) return;
+            try {
+              await written(removeMapKey(author()));
+              forgetRoads();
+              keyTried = null;
+              toastOk(t('Clave quitada.'));
+            } catch (error) { toastBad(errorText(error)); }
+          },
+        }))));
   }
 
   /* --- Today ---------------------------------------------------------------------- */

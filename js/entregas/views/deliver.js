@@ -24,6 +24,12 @@
  * and from then on that trail is the road drawn there — the farm's own lane
  * included, which no map has.
  *
+ * **Unless the kitchen has a key with a map provider** (js/data/maps.js).
+ * Then a stretch no van has driven yet is asked for — the whole day's drive
+ * in one question, once, kept on this phone — and drawn from the first
+ * morning; and the streets can be swapped for the view from above. A road a
+ * van drove still comes first: it is the one with the farm's lane in it.
+ *
  * With no signal it still works: the roads already learned are on the phone,
  * the squares of map already seen are kept (sw.js), and a stop marked stays
  * on the phone until it can go up.
@@ -49,10 +55,14 @@ import {
 } from '../../data/delivery.js';
 import { errorText, saved } from '../../firebase.js';
 import {
-  directionsUrl, straight, alongPath, driveChain, knownLegs, checkedLeg, legId, distanceWords, isPoint,
+  directionsUrl, appleDirectionsUrl, straight, alongPath, driveChain, knownLegs, checkedLeg, legId, distanceWords, isPoint,
   DETOUR, ROAD_SPEED, NOTE_MAX,
 } from '../../lib/route.js';
+import { isApple } from '../device.js';
 import { driveWords } from '../../ui/route-plan.js';
+import { roadBetween, roadTried, askRoute } from '../../data/map-provider.js';
+import { imageryTiles } from '../../lib/esri.js';
+import { choice, setChoice } from '../local.js';
 import { formatTime, formatDayShort, dayOf } from '../../lib/dates.js';
 import { t } from '../../lib/i18n.js';
 
@@ -102,8 +112,10 @@ export function viewDeliver({ lineId }) {
   const locate = h('button.ent-nav__locate', {
     type: 'button', hidden: true, 'aria-label': t('Volver a mi ubicación'), title: t('Volver a mi ubicación'),
   }, icon('target'));
+  // Streets, or the view from above — there only when the kitchen has a key for it.
+  const layers = h('button.ent-nav__layers', { type: 'button', hidden: true });
   const panel = h('div.ent-nav__panel');
-  const root = h('div.ent-nav', h('div.ent-nav__mapwrap', mapHost, gpsPill, locate), panel);
+  const root = h('div.ent-nav', h('div.ent-nav__mapwrap', mapHost, layers, gpsPill, locate), panel);
 
   frame({
     title: t('Entregar'),
@@ -144,6 +156,104 @@ export function viewDeliver({ lineId }) {
   locate.onclick = () => { following = true; locate.hidden = true; framedAt = null; reframe(true); };
   gpsPill.onclick = () => { if (gpsProblem) toastBad(gpsMessage(gpsProblem)); };
 
+  /* --- Which picture is under the map ---------------------------------------------- */
+
+  let base = 'streets';       // what the map is showing: 'streets' | 'above'
+  let baseKey = '';           // the key the view from above was asked for with
+  let aboveBroken = false;    // it would not load on this visit: not tried again until asked
+
+  function showBase(kind) {
+    const key = live.maps.key;
+    baseKey = key;
+    base = map.setBase(kind === 'above' && key ? 'above' : 'streets', {
+      url: key ? imageryTiles(key) : '',
+      credit: live.maps.credit,
+      onFail: () => {
+        if (!alive) return;
+        aboveBroken = true;
+        showBase('streets');
+        toastBad(t('No se pudo cargar la vista de satélite. Se muestran las calles.'));
+      },
+    });
+    mount(layers, icon('layers'), h('span', base === 'above' ? t('Calles') : t('Satélite')));
+    layers.setAttribute('aria-label', base === 'above' ? t('Ver las calles') : t('Ver desde arriba, por satélite'));
+  }
+
+  /**
+   * Keeps the picture in step with the key the office has now, and with what
+   * this phone last chose. With no signal the view from above is not even
+   * tried — it cannot come, and the streets already seen are on the phone —
+   * and it is back by itself when the signal is.
+   */
+  function syncBase() {
+    const key = live.maps.key;
+    layers.hidden = !key;
+    const wanted = key && !aboveBroken && navigator.onLine !== false && choice('mapBase', 'streets') === 'above'
+      ? 'above' : 'streets';
+    if (wanted !== base || (base === 'above' && key !== baseKey)) showBase(wanted);
+  }
+
+  layers.onclick = () => {
+    const next = base === 'above' ? 'streets' : 'above';
+    aboveBroken = false;
+    setChoice('mapBase', next);
+    showBase(next);
+  };
+  showBase('streets');
+
+  /* --- The road to a stop nobody has driven to yet ----------------------------------- */
+
+  let roadsAsking = false;
+  let roadsAskedFor = '';     // the drive last asked about
+  let roadsAgainAt = 0;       // …and when the same drive may be asked about again
+  let roadsKey = '';          // …and the key it was asked with
+  let roadsTimer = null;
+
+  const canAskNow = () => alive && !!live.maps.key && !roadsAsking && navigator.onLine !== false
+    // Not before this libreta's route and today's count have been heard of — once
+    // each, even if only to say there is none. A drive asked for a second too
+    // early is yesterday's order with every stop in it: another drive, and
+    // another question.
+    && lineId in live.routes && lineId in live.days;
+
+  /**
+   * Has the map provider asked for today's drive when a stretch of it is not
+   * known — after a moment of quiet. The route, the count and the points of
+   * the stops arrive one after another when the screen opens, and each of
+   * them changes the drive; the question goes out once they have stopped.
+   */
+  function wantRoads() {
+    clearTimeout(roadsTimer);
+    if (canAskNow()) roadsTimer = setTimeout(askRoads, 1500);
+  }
+
+  /**
+   * The question itself: the whole drive, once. Nothing is asked without a
+   * key, without signal, for a stretch a van has driven or this phone already
+   * has, or for one that was asked today and has no road.
+   */
+  function askRoads() {
+    if (!canAskNow() || !isReady()) return;
+    const road = drive();
+    // Another key (the office replaced one that was refused): what the old one was told no longer counts.
+    if (live.maps.key !== roadsKey) { roadsKey = live.maps.key; roadsAskedFor = ''; }
+    const missing = road.legs.some((leg, i) => {
+      const from = road.chain[i].point;
+      const to = road.chain[i + 1].point;
+      return !leg && straight(from, to) > 60 && !roadTried(from, to);
+    });
+    if (!missing) return;
+    const asked = road.chain.map((place) => `${place.point.lat},${place.point.lng}`).join('|');
+    if (asked === roadsAskedFor && Date.now() < roadsAgainAt) return;
+    roadsAskedFor = asked;
+    roadsAgainAt = Date.now() + 5 * 60 * 1000;
+    roadsAsking = true;
+    askRoute(road.chain.map((place) => place.point))
+      // Refused, no signal, no such road: the map stays as it was — guides, and the roads already learned.
+      .catch(() => {})
+      .finally(() => { roadsAsking = false; if (alive) paint(); });
+  }
+
   /* --- Read off the data ----------------------------------------------------------- */
 
   /** Today, as this screen needs it. */
@@ -162,7 +272,8 @@ export function viewDeliver({ lineId }) {
   /** Today's drive as a chain of places, and the road somebody already drove between each two. */
   function drive(state = now()) {
     const chain = driveChain(state.mine, kitchenPoint(), routeOf(lineId)?.roundTrip !== false);
-    return { chain, ...knownLegs(chain, live.roadLegs) };
+    // A road a van drove first; then one this phone asked the map provider for, when the kitchen has a key.
+    return { chain, ...knownLegs(chain, live.roadLegs, live.maps.key ? roadBetween : null) };
   }
 
   /** The road that arrives at a stop — or null when nobody has driven it yet. */
@@ -379,6 +490,11 @@ export function viewDeliver({ lineId }) {
         stop.note ? null : button(t('Nota rápida'), {
           variant: 'ghost', block: true, icon: 'note', onClick: () => { close(); openNote(stop); },
         }),
+        stop.point && isApple()
+          ? h('a.btn.btn--ghost.btn--block', {
+              href: appleDirectionsUrl(stop.point), target: '_blank', rel: 'noopener noreferrer',
+            }, icon('globe'), t('Abrir en Mapas'))
+          : null,
         stop.point
           ? h('a.btn.btn--ghost.btn--block', {
               href: directionsUrl(stop.point), target: '_blank', rel: 'noopener noreferrer',
@@ -495,9 +611,11 @@ export function viewDeliver({ lineId }) {
           variant: 'ghost', icon: 'note', onClick: () => openNote(stop),
         }),
         stop.point
+          // The phone's own map, with its voice. An iPhone always has Apple's; Google's is in the stop's own sheet.
           ? h('a.btn.btn--ghost', {
-              href: directionsUrl(stop.point), target: '_blank', rel: 'noopener noreferrer',
-            }, icon('globe'), t('Google Maps'))
+              href: isApple() ? appleDirectionsUrl(stop.point) : directionsUrl(stop.point),
+              target: '_blank', rel: 'noopener noreferrer',
+            }, icon('globe'), isApple() ? t('Mapas') : t('Google Maps'))
           : button(t('Guardar ubicación'), { variant: 'soft', icon: 'pin', onClick: () => saveStopPoint(stop, { first: justNow() }) })),
     ];
   }
@@ -572,7 +690,7 @@ export function viewDeliver({ lineId }) {
         if (!arrived) lines.push({ kind: 'guess', path: [[from.point.lat, from.point.lng], [place.point.lat, place.point.lng]] });
         return;
       }
-      lines.push({ kind: arrived ? 'gone' : (inHand ? 'now' : 'plan'), path: leg.path });
+      lines.push({ kind: arrived ? 'gone' : (inHand ? 'now' : 'plan'), path: leg.path, theirs: !!leg.asked });
     });
     // Not on a known road to the stop: a dotted line from the van, so the eye finds the door.
     if (fix && target?.point && !mine?.on) {
@@ -683,26 +801,33 @@ export function viewDeliver({ lineId }) {
     const state = now();
     // A stop chosen out of order that is no longer waiting: back to the route.
     if (picked && !state.todo.some((stop) => stop.key === picked)) picked = '';
+    syncBase();
     drawPanel(state);
     drawMap(state);
     reframe(false);
     listDraw?.();
+    wantRoads();
   }
 
   // Not under an open sheet: a note being typed must not lose its place
   // because a mark from the other van just arrived.
   const paint = calm(draw);
   const gps = followGps({ onFix, onError: onGpsError });
+  // Signal again: a road that could not be asked for a moment ago can be now.
+  const onSignal = () => { roadsAgainAt = 0; if (alive) paint(); };
+  window.addEventListener('online', onSignal);
   const stops = [
     subscribe(paint),
     keepAwake(),
     () => gps.stop(),
+    () => window.removeEventListener('online', onSignal),
   ];
 
   return () => {
     alive = false;
     clearTimeout(undoTimer);
     clearTimeout(restTimer);
+    clearTimeout(roadsTimer);
     paint.cancel();
     for (const stop of stops) { try { stop(); } catch { /* one teardown must not block the rest */ } }
     map.destroy();

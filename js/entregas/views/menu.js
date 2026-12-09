@@ -15,6 +15,8 @@ import { versionLabel } from '../../version.js';
 import { auth, signOut } from '../../firebase.js';
 import { me } from '../session.js';
 import { stand, forgetSession } from '../local.js';
+import { isApple, isInstalled } from '../device.js';
+import { alert } from '../../ui/kit.js';
 import { t } from '../../lib/i18n.js';
 
 /**
@@ -32,6 +34,11 @@ export function openMenu({ onStand } = {}) {
         defRow(t('Versión'), versionLabel()),
       ]),
       h('div.row.row--between', h('span.t-sm.c-soft', t('Idioma')), langSwitch()),
+
+      // An iPhone keeps what a home-screen app stored; a page in Safari it may clear after a week unused.
+      isApple() && !isInstalled()
+        ? alert(t('En iPhone conviene instalarla: en Safari toca Compartir y luego «Agregar a inicio». Se abre a pantalla completa y el teléfono no borra el mapa ni los caminos que ya guardó.'), 'info')
+        : null,
 
       me.office ? null : (me.courier ? button(t('Cambiar de persona'), {
         variant: 'soft', block: true, icon: 'users',

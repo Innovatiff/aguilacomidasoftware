@@ -12,7 +12,7 @@
  * Bump VERSION when the shell list changes; `activate` drops every older cache.
  */
 
-const VERSION = 'aguila-panel-v7';
+const VERSION = 'aguila-panel-v8';
 
 /*
  * Everything the delivery app is made of, kept from the first time the phone
@@ -25,11 +25,14 @@ const VERSION = 'aguila-panel-v7';
 const ENTREGAS = [
   './js/data/delivery.js',
   './js/data/farms.js',
+  './js/data/map-provider.js',
+  './js/data/maps.js',
   './js/data/movements.js',
   './js/data/packing.js',
   './js/data/roads.js',
   './js/entregas/actions.js',
   './js/entregas/awake.js',
+  './js/entregas/device.js',
   './js/entregas/frame.js',
   './js/entregas/gps.js',
   './js/entregas/local.js',
@@ -55,6 +58,7 @@ const ENTREGAS = [
   './js/lib/dates.js',
   './js/lib/diet.js',
   './js/lib/dom.js',
+  './js/lib/esri.js',
   './js/lib/format.js',
   './js/lib/i18n-en.js',
   './js/lib/i18n.js',
@@ -219,6 +223,12 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   const isApi = /googleapis\.com|firebaseio\.com|firebaseapp\.com|identitytoolkit/.test(url.hostname);
   if (isApi) return;   // let the Firebase SDK handle its own offline behaviour
+
+  // The map provider's addresses (the satellite picture, a road asked for —
+  // js/data/maps.js) are not this worker's to keep either. Their conditions
+  // allow what their own caching headers allow and nothing longer, and the
+  // browser's own cache does exactly that without being told.
+  if (/(^|\.)arcgis\.com$/.test(url.hostname)) return;
 
   if (url.hostname === MAP_HOST) {
     event.respondWith(mapTile(request));

@@ -1301,6 +1301,20 @@ button.rmenu__item:disabled { opacity: .55; cursor: default; }
 .dv-steps li::marker { font-weight: 700; color: var(--brand-700); }
 .dv-rules { border-color: var(--warn-500); }
 
+/* The map provider's key: how to get one, and what it did when it was tried. */
+.dv-key__how summary {
+  min-height: 40px; display: flex; align-items: center;
+  font-size: var(--fs-sm); font-weight: 650; color: var(--brand-700); cursor: pointer;
+}
+.dv-key__how[open] summary { margin-bottom: var(--s2); }
+.dv-key__ref { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
+.dv-key__ref .dv-url { flex: 1 1 200px; }
+.dv-key__try { display: grid; gap: 6px; }
+.dv-key__line { display: flex; align-items: flex-start; gap: var(--s2); font-size: var(--fs-sm); line-height: 1.45; }
+.dv-key__line svg { flex: none; width: 17px; height: 17px; margin-top: 2px; }
+.dv-key__line.is-ok { color: var(--ok-600); }
+.dv-key__line.is-bad { color: var(--bad-600); }
+
 /* Today's progress. */
 .dv-bar { height: 10px; border-radius: var(--r-full); background: var(--ink-150); overflow: hidden; }
 .dv-bar span { display: block; height: 100%; border-radius: var(--r-full); background: var(--ok-500); transition: width 320ms var(--ease); }

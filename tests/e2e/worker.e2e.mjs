@@ -18,6 +18,7 @@ import {
 } from './harness.mjs';
 import { ADMIN, WHERE, baseSeed } from './seeds.mjs';
 import { phoneLogin, courierCode } from '../../js/lib/pin.js';
+import { GOOD_KEY, CREDIT } from '../esri-fake.mjs';
 
 const DAY = todayKey();
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -45,6 +46,8 @@ docs[`deliveryDays/${DAY}_l1`] = {
   totals: { stops: 3, people: 4, plates: 6, bags: 3 },
   notes: { 'fA:a1': [{ name: 'Ana López', text: 'Dejar con el encargado' }] },
 };
+// …and a key of its own with a map provider.
+docs['routes/maps'] = { esriKey: GOOD_KEY, expires: '2099-01-01', credit: CREDIT, updatedByName: 'Alan Oficina' };
 const CODE = 'K7M2X9QD';
 const login = phoneLogin(CODE);
 docs[`deliveryAccounts/${login.email}`] = { email: login.email, code: CODE, label: 'Camioneta 1', account: 'ready' };
@@ -166,6 +169,36 @@ check('and kept anew',
   await until(async () => Math.abs(Date.now() - (await squares(phone)).find((one) => one.url === stale).kept) < 120000));
 same('the others were left alone',
   phone.tiles.slice(asked).map((one) => one.url).filter((url) => url !== stale && keptUrls.has(url)), []);
+
+/* ================================================================================== */
+section('The map provider\'s picture is not this app\'s to keep');
+
+// The view from above: asked for, shown — and left to the browser's own cache, as their conditions say.
+const layers = phone.page.locator('.ent-nav__layers');
+await until(async () => !(await layers.isHidden()), { ms: 10000 });
+await layers.click();
+check('the satellite picture is shown, through a page the worker controls',
+  await until(async () => phone.page.evaluate(() => {
+    const all = [...document.querySelectorAll('img.leaflet-tile')];
+    return all.length > 0 && all.every((img) => new URL(img.src).hostname === 'ibasemaps-api.arcgis.com' && img.complete && img.naturalWidth > 0);
+  }), { ms: 12000 }));
+// The question goes out once the screen has been quiet for a moment; the visits above were shorter than that.
+check('the road for today\'s drive is asked for, through a page the worker controls',
+  await until(() => phone.esri.filter((one) => one.kind === 'route').length === 1, { ms: 10000 }),
+  JSON.stringify(phone.esri.filter((one) => one.kind === 'route')));
+await sleep(2500);
+same('once', phone.esri.filter((one) => one.kind === 'route').length, 1);
+same('and nothing of the provider\'s is in anything the worker keeps',
+  await phone.page.evaluate(async () => {
+    const found = [];
+    for (const name of await caches.keys()) {
+      for (const request of await (await caches.open(name)).keys()) if (/arcgis\.com/.test(request.url)) found.push(request.url);
+    }
+    return found;
+  }), []);
+await layers.click();
+await until(async () => (await drawn(phone)).urls.every((url) => url.includes('tile.openstreetmap.org')) && (await drawn(phone)).count > 0);
+await allDrawn(phone);
 
 /* ================================================================================== */
 section('On a farm road, with no signal');

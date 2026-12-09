@@ -1484,6 +1484,7 @@ La separación está en la base de datos (`firestore.rules`), no en los botones:
 | Marcar paradas y guardar la ruta | Cambiar lo que contó la cocina |
 | Leer la **nota de la oficina** de quien come hoy en cada parada (su nombre y la nota, nada más de su ficha) | Cambiar esa nota, o leer la de alguien que hoy no come |
 | Escribir y leer las **notas rápidas** de cada parada, y el camino que recorrió | Borrar un camino ya aprendido |
+| Leer la **clave del mapa** de la cocina (versión 90), si tiene una | Cambiarla |
 | | Abrir el panel o la cocina: su cuenta ve «Sin acceso» |
 
 Quitar un teléfono de la lista lo corta en cuanto tiene señal.
@@ -1552,7 +1553,9 @@ todos los teléfonos y todas las mañanas (`roadLegs`).
   al anterior. Si se corrige el punto de una parada, su camino se vuelve a
   aprender.
 - No se le pide nada a ningún servicio de rutas: la línea es por donde pasó
-  la camioneta, y se queda en la base de datos de la cocina.
+  la camioneta, y se queda en la base de datos de la cocina. (Desde la
+  versión 90, si la cocina pone una clave de Esri, los tramos que nadie ha
+  recorrido se le piden a Esri: ver más abajo.)
 
 #### El mapa de calles
 
@@ -1570,7 +1573,9 @@ después; no se insiste más que eso (versión 89). El programa del mapa (Leafle
 (`js/vendor/leaflet`), no se carga de otro sitio.
 
 No hay vista de satélite ni indicaciones giro a giro propias: las dos piden
-una cuenta con un proveedor de mapas, y esa decisión es de la cocina.
+una cuenta con un proveedor de mapas, y esa decisión es de la cocina. (La
+vista de satélite llegó en la versión 90, con una clave propia de la cocina:
+ver más abajo.)
 
 #### Las dos notas de una parada
 
@@ -1596,6 +1601,113 @@ caminos aprendidos son colecciones nuevas. En el panel, **Entregas** lo
 avisa con el botón **Copiar las reglas**. Sin publicarlas, el mapa, las
 rutas, las entregas y la nota de la oficina funcionan igual; sólo no se
 guardan las notas rápidas ni los caminos (el mapa se queda en guías rectas).
+
+### Versión 90: vista de satélite y caminos por carretera, con una clave de Esri
+
+**Opcional.** Sin clave, nada de esta sección existe: el mapa es el de la
+versión 89 —calles de OpenStreetMap y los caminos que las camionetas
+aprendieron— y a nadie se le pide nada. Con una clave propia de la cocina con
+**Esri** (ArcGIS Location Platform) hay tres cosas más:
+
+- **Vista de satélite.** En el mapa de *Entregar* aparece un interruptor
+  **Satélite / Calles**: el invernadero, la entrada y el patio como se ven
+  desde arriba. Cada teléfono recuerda cuál estaba usando. Si la imagen no
+  carga (sin señal, o la clave ya no sirve), vuelven las calles solas y lo
+  dice.
+- **El camino desde el primer día.** Un tramo que ninguna camioneta ha
+  recorrido todavía ya no es una guía punteada: el teléfono le pide a Esri el
+  recorrido del día —entero, en **una** sola pregunta— y lo dibuja con sus
+  kilómetros y minutos. Un camino que una camioneta sí recorrió sigue
+  teniendo prioridad: es el que trae la entrada de la farma, que ningún mapa
+  conoce.
+- **«Buscar el mejor orden», por carretera.** Mide de verdad el recorrido
+  como está y el que la aritmética propone; con lo que esos dos recorridos
+  enseñan de los caminos vuelve a calcular, y mide otra vez. A las pocas
+  vueltas propone un orden cuyo recorrido entero se midió por carretera, y la
+  pantalla dice cuál fue el caso: *por carretera*, *por carretera, con tramos
+  estimados*, o *en línea recta, estimado*.
+
+#### ¿Puede cobrar? No, mientras no se le dé permiso
+
+Leído en sus propias páginas y en su contrato (diciembre de 2026):
+
+- Crear la cuenta es gratis y empieza con el modo de pago (**pay-as-you-go**)
+  **apagado**. Sólo se enciende agregando una tarjeta y activándolo a mano.
+- Apagado, cada servicio tiene una cuota gratis que se renueva cada mes: 2
+  millones de cuadros de mapa (el satélite incluido) y 20 000 rutas. Si un
+  mes se acaba, ese servicio **se detiene hasta el mes siguiente**; no hay
+  factura. La app vuelve sola a las calles y a los caminos aprendidos.
+- Lo que la app pide cabe de sobra: una ruta por teléfono por día (una ruta
+  es un recorrido completo, tenga las paradas que tenga), unas cuantas por
+  cada «Buscar el mejor orden», y los cuadros de satélite que alguien mira.
+  Hay además un tope propio de 40 preguntas por aparato por día, para que ni
+  un error de esta app pueda gastarse la cuota.
+- **Nunca** se usan sus servicios de «mejor orden» ni su tabla de distancias:
+  no tienen cuota gratis y sólo funcionan con el modo de pago encendido. Cada
+  pregunta sale con `findBestSequence=false`, y la clave se crea sin ese
+  permiso.
+- Lo que sí puede cambiar: Esri dice que las cuotas gratis «pueden cambiar»;
+  la clave dura **un año como mucho** (el panel avisa tres semanas antes); y
+  la cuenta se cierra si pasa un año sin usarse.
+
+#### Poner la clave
+
+Panel → **Entregas → Mapa: satélite y caminos → Poner la clave de Esri**. Ahí
+mismo están los pasos, con la dirección exacta que hay que escribir en
+«Referrers». En resumen: cuenta gratis en location.arcgis.com, **sin tarjeta**;
+*My portal → Content → New item → Developer credentials → API key
+credentials*; *Public application*; privilegios sólo **Basemap styles
+service**, **Static basemap tiles** y **Routing**; vencimiento a un año;
+«Referrers» con la dirección del sitio. La clave se pega en el panel —nunca
+en un mensaje ni en el código— y **Probar y guardar** dice qué quedó listo.
+
+#### Qué se le envía a Esri, y qué se guarda de lo suyo
+
+- Se le piden cuadros de la imagen de satélite, y «el camino por estos
+  puntos, en este orden»: las **coordenadas** de la cocina y de las paradas.
+  Ni nombres de farmas, ni personas, ni pedidos.
+- Su contrato dice que lo que devuelve una pregunta es para quien la hizo.
+  Por eso un camino pedido a Esri se queda **en el teléfono que lo pidió**
+  (unos 60 días) y nunca se escribe en la base de datos para los demás; cada
+  teléfono pregunta por el suyo. Lo que sí se comparte es lo propio: el
+  camino que una camioneta aprendió recorriéndolo (`roadLegs`). De un
+  «Buscar el mejor orden» medido por carretera queda en la base de datos
+  sólo el resultado —el orden elegido y sus dos totales—, no los caminos.
+- Los cuadros de satélite no los guarda la app: su contrato permite lo que
+  permitan sus propias cabeceras de caché, y eso lo hace el navegador solo.
+  El service worker no toca sus direcciones. Por eso **sin señal no hay
+  satélite**; las calles ya vistas, sí.
+- Donde hay algo suyo en pantalla sale su crédito («Powered by Esri» y, en
+  el satélite, de quién es la imagen).
+
+#### Dónde vive la clave
+
+En `routes/maps`: lo escribe la oficina, lo leen los teléfonos de entregas, y
+un cliente de la cocina no puede leer nada de `routes`. Es una clave que
+viaja a cada teléfono que la usa, así que no la protege el secreto sino para
+qué sirve: sólo desde la dirección de este sitio, sólo para mapas y rutas
+simples, en una cuenta que no puede cobrar. Con las reglas ya publicadas
+funciona tal cual; la próxima vez que se publiquen, además, un teléfono deja
+de poder escribir en ese documento (hoy sólo podría vaciarlo, no cambiar la
+clave).
+
+#### En iPhone
+
+Los teléfonos de los repartidores son iPhone, y ahí cambian dos cosas: el
+botón chico de la parada abre **Mapas** de Apple (que todo iPhone trae; el de
+Google está en la hoja de la parada), y «Este teléfono» recuerda cómo
+instalar la app —Compartir → *Agregar a inicio*—, porque un iPhone le borra
+lo guardado a una página de Safari que pasa una semana sin abrirse, y a una
+app instalada no.
+
+#### Qué falta comprobar
+
+Todo lo de esta versión está probado contra un proveedor **simulado** que
+contesta como dice la documentación de Esri (`tests/esri-fake.mjs`), y contra
+sus servidores reales sólo sin clave (contestan «Token Required», como se
+esperaba). Con una clave de verdad hay que confirmar tres cosas: que el
+satélite carga, que el camino sale cortado en sus tramos, y que su tablero
+cuenta una ruta por pregunta.
 
 ### Español · English
 
@@ -2021,6 +2133,8 @@ routes/{lineId}                  -- el orden en que se recorre una libreta
   recorded { at, by, runId, order }      -- como se recorrió
   optimized { at, source, m, s, fromM, fromS }
 routes/base                      -- kitchen: el punto de donde salen
+routes/maps                      -- la clave de la cocina con su proveedor de mapas (opcional)
+  esriKey, expires, credit       -- la escribe la oficina; la leen los teléfonos
 
 routeRuns/{id}                   -- un recorrido, parada por parada
   lineId, lineName, day, by, startedAt, finishedAt, kitchen, points [...]
@@ -2108,7 +2222,7 @@ npm install      # sólo la primera vez
 npm test
 ```
 
-265 pruebas cubren lo que cada quien puede y no puede hacer: que un cliente no
+277 pruebas cubren lo que cada quien puede y no puede hacer: que un cliente no
 alcance a otro —ni siquiera al de su misma ubicación—, que no pueda tocar sus
 facturas, la lista de precios ni las condiciones de su rancho, que nadie se
 agregue solo a `staff` ni reapunte su correo, que un recibo no se pueda editar
@@ -2119,8 +2233,9 @@ un teléfono de entregas no lea ni escriba nada de la oficina. Ver
 ### Las otras pruebas
 
 ```sh
-node --test tests/unit/*.test.mjs        # la aritmética de las rutas, el camino aprendido, el PIN, la lista del service worker
+node --test tests/unit/*.test.mjs        # la aritmética de las rutas, el camino aprendido, el proveedor de mapas, el PIN, la lista del service worker
 tests/e2e/run.sh entregas.e2e.mjs        # la app de entregas, de punta a punta
+tests/e2e/run.sh mapas.e2e.mjs           # la clave de Esri: satélite, caminos y mejor orden por carretera
 tests/e2e/run.sh panel.e2e.mjs           # Entregas desde el panel
 tests/e2e/run.sh oldrules.e2e.mjs        # con las reglas anteriores todavía publicadas
 tests/e2e/run.sh english.e2e.mjs         # lo mismo en inglés: nada se queda en español
@@ -2132,7 +2247,10 @@ el SDK real de Firebase y las reglas reales, contra los emuladores de
 Firestore y Authentication. El proyecto es ficticio (`demo-aguila`) y toda
 dirección que no sea esta máquina se bloquea: una prueba no puede tocar los
 datos de nadie. Necesitan `npm install` en `tests/rules` (de ahí salen los
-emuladores y el SDK) y Playwright con Chromium.
+emuladores y el SDK) y Playwright con Chromium. El proveedor de mapas tampoco
+es el de verdad: sus direcciones las contesta uno simulado
+(`tests/esri-fake.mjs`) que conoce una clave buena, una que no reconoce y una
+creada sin el permiso de rutas, y que apunta cada pregunta que recibe.
 
 Todas corren con el service worker apagado —así ven los archivos como están
 en el disco, nunca una copia guardada— menos `worker.e2e.mjs`, que trata

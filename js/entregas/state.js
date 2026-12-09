@@ -8,6 +8,7 @@
  *   the farms (their names, their locations, the point of each one);
  *   which locations each libreta has (`config/packing`);
  *   where the vans leave from (`routes/base`);
+ *   the kitchen's key with the map provider, when it has one (`routes/maps`);
  *   and, for the libreta in hand, its route and today's delivery.
  *
  * No clients, no bills, no messages: a delivery phone is not allowed to read
@@ -22,6 +23,7 @@ import {
 import {
   routeStops, isPoint, dayView, carrying, sumLoad,
 } from '../lib/route.js';
+import { watchMapKey } from '../data/maps.js';
 import { lineOf } from '../lib/packing.js';
 import { today } from '../lib/dates.js';
 import { watchWaiting } from './sync.js';
@@ -35,6 +37,7 @@ export const live = {
   days: {},               // lineId → deliveryDays/{day}_{lineId} | null
   placeNotes: {},         // stop key → { text, at, by }: what the drivers wrote about it
   roadLegs: {},           // 'from>to' → { line, m, s }: the road between two places, as driven
+  maps: { key: '', expires: '', credit: '' },   // the kitchen's key with the map provider, if it has one
   loaded: { farms: false, packing: false },
   /** What could not be read, by what it was: `{ farms, packing, base, route, day, notes }`. */
   errors: {},
@@ -101,6 +104,10 @@ export function startLive() {
     // The roads the vans have driven, for the map. Refused the same way until
     // those rules are published: the map then draws straight guides.
     watchRoadLegs((legs) => { live.roadLegs = legs; clearError('legs'); emit(); }, fail('legs')),
+    // The kitchen's key with the map provider: the satellite picture and the
+    // road to a stop nobody has driven to yet. None, or a database that will
+    // not say, is simply the map as it has always been.
+    watchMapKey((maps) => { live.maps = maps; emit(); }, () => { live.maps = { key: '', expires: '', credit: '' }; emit(); }),
   ];
   // The day turns over with the app open: a phone left on the dashboard
   // overnight must not deliver against yesterday.
@@ -138,6 +145,7 @@ export function stopLive() {
   clock = null;
   Object.assign(live, {
     farms: [], packing: null, base: null, routes: {}, days: {}, placeNotes: {}, roadLegs: {},
+    maps: { key: '', expires: '', credit: '' },
     loaded: { farms: false, packing: false }, errors: {},
   });
 }

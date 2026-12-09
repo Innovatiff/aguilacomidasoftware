@@ -19,6 +19,14 @@
  * North is always up. The streets are pictures with their names painted on
  * them, and a map turned to face the way the van is going would have half of
  * them upside down.
+ *
+ * **The view from above.** When the kitchen has a key of its own with a map
+ * provider (js/data/maps.js), the streets can be swapped for the satellite
+ * picture — the greenhouse, the lane, the yard, as they look. That picture
+ * is theirs and says so on the map; it is not kept by this app (their
+ * conditions allow what their own caching headers allow, and the browser
+ * does exactly that by itself); and if it will not load, the streets come
+ * back by themselves.
  */
 
 import {
@@ -30,7 +38,14 @@ export const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
 const CREDIT = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>';
 
-/** How each kind of line is drawn. */
+/** The map provider's own credit: on the map whenever a picture or a road of theirs is. */
+const THEIRS = '<a href="https://www.esri.com" target="_blank" rel="noopener noreferrer">Powered by Esri</a>';
+
+/** Text of somebody else's, made safe to put in the credit line. */
+const plain = (text) => String(text ?? '').replace(/[&<>"']/g, (ch) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+/** How each kind of line is drawn over the streets. */
 const LINES = {
   // The road to the stop in hand.
   now: { color: '#f2700f', weight: 7, opacity: 0.95 },
@@ -44,6 +59,15 @@ const LINES = {
   guess: { color: '#3b4654', weight: 3, opacity: 0.45, dashArray: '6 9' },
   // From the van to a stop it is not on a known road to.
   reach: { color: '#f2700f', weight: 4, opacity: 0.9, dashArray: '2 11' },
+};
+
+/** …and over the picture from above, which is dark: what was slate is white. */
+const LINES_ABOVE = {
+  ...LINES,
+  plan: { color: '#ffffff', weight: 4, opacity: 0.8 },
+  gone: { color: '#ffffff', weight: 3, opacity: 0.4 },
+  guess: { color: '#ffffff', weight: 3, opacity: 0.85, dashArray: '6 9' },
+  reach: { color: '#ffb061', weight: 4, opacity: 0.95, dashArray: '2 11' },
 };
 
 const pin = (cls, label, size) => new DivIcon({
@@ -73,7 +97,7 @@ export function createMap(host, { center = null, onPick, onUserMove, onResize } 
     bounceAtZoomLimits: false,
   });
   map.setView(center ? [center.lat, center.lng] : [23, -40], center ? 14 : 2, { animate: false });
-  new Control.Attribution({ prefix: false, position: 'bottomleft' }).addTo(map);
+  const credits = new Control.Attribution({ prefix: false, position: 'bottomleft' }).addTo(map);
   const streets = new TileLayer(TILES, {
     maxZoom: 19,
     attribution: CREDIT,
@@ -106,6 +130,15 @@ export function createMap(host, { center = null, onPick, onUserMove, onResize } 
   const vanLayer = new LayerGroup().addTo(map);
   let vanMark = null;
   let vanRing = null;
+  let above = null;           // the satellite picture, while it is the one showing
+  let roadsTheirs = false;    // a road on the map was drawn by the provider
+  let lastLines = [];
+
+  /** The provider's credit for a road of theirs — unless their picture already carries it. */
+  const creditRoads = () => {
+    credits.removeAttribution(THEIRS);
+    if (roadsTheirs && !above) credits.addAttribution(THEIRS);
+  };
 
   /*
    * A move the map makes by itself is not somebody taking the map in hand.
@@ -173,14 +206,57 @@ export function createMap(host, { center = null, onPick, onUserMove, onResize } 
      * the road in hand goes last and on top.
      */
     drawLines(list) {
+      lastLines = list || [];
       lines.clearLayers();
+      const look = above ? LINES_ABOVE : LINES;
       const order = ['gone', 'guess', 'plan', 'reach', 'now'];
-      const sorted = [...(list || [])].filter((one) => one?.path?.length >= 2)
+      const sorted = [...lastLines].filter((one) => one?.path?.length >= 2)
         .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
       for (const one of sorted) {
-        if (one.kind === 'now') new Polyline(one.path, { ...LINES.nowEdge, interactive: false }).addTo(lines);
-        new Polyline(one.path, { ...(LINES[one.kind] || LINES.plan), interactive: false }).addTo(lines);
+        if (one.kind === 'now') new Polyline(one.path, { ...look.nowEdge, interactive: false }).addTo(lines);
+        new Polyline(one.path, { ...(look[one.kind] || look.plan), interactive: false }).addTo(lines);
       }
+      // A road the provider drew is credited to them, like their picture is.
+      roadsTheirs = sorted.some((one) => one.theirs);
+      creditRoads();
+    },
+
+    /**
+     * Which picture is under everything: 'streets', or 'above' — the
+     * satellite picture, which needs where its squares are (`url`), whose it
+     * is (`credit`, their own words) and what to do if it will not load
+     * (`onFail`, told once).
+     *
+     * @returns {string} the picture now showing
+     */
+    setBase(kind, { url = '', credit = '', onFail = null } = {}) {
+      if (above) { map.removeLayer(above); above = null; }
+      if (kind === 'above' && url) {
+        let came = 0;
+        let failed = 0;
+        let told = false;
+        above = new TileLayer(url, {
+          maxZoom: 19,
+          // Past this their picture is the same one stretched; out here it often stops sooner.
+          maxNativeZoom: 18,
+          attribution: `${THEIRS}${credit ? ` · ${plain(credit)}` : ''}`,
+        });
+        above.on('tileload', () => { came += 1; });
+        above.on('tileerror', () => {
+          failed += 1;
+          // Not one square came and several were refused: the key, or the signal.
+          if (!came && failed >= 4 && !told) { told = true; onFail?.(); }
+        });
+        if (map.hasLayer(streets)) map.removeLayer(streets);
+        above.addTo(map);
+      } else if (!map.hasLayer(streets)) {
+        streets.addTo(map);
+      }
+      host.classList.toggle('is-above', !!above);
+      creditRoads();
+      // The lines change colour with what is under them.
+      this.drawLines(lastLines);
+      return above ? 'above' : 'streets';
     },
 
     /**

@@ -543,19 +543,29 @@ export function routeProblem(stops, kitchen = null) {
  * Decided by time when the matrix has times, since that is what a driver
  * feels; the distance is reported next to it.
  *
+ * A matrix may say which of its numbers were measured on a road and which
+ * are estimates (`measured[i][j]`). The answer then says what the two orders
+ * it compares are made of: 'road' when every stretch of both was measured,
+ * 'mixed' when some were, 'line' when none — so nobody is told "by road"
+ * about a number that was partly guessed.
+ *
  * @param {object[]} stops    as `routeStops` gives them, in today's order
  * @param {object}   [kitchen]
- * @param {object}   matrix   `{ dist, time, source }` over `routeProblem(...).points`
- * @param {object}   [how]    `{ roundTrip }`
- * @returns {object} `{ order, keys, now, best, saved, changed, blind, source }`
+ * @param {object}   matrix   `{ dist, time, source, measured? }` over `routeProblem(...).points`
+ * @param {object}   [how]    `{ roundTrip, pick }` — `pick`: an order to weigh instead of
+ *   looking for the best one (indexes into the problem's points, the kitchen left out)
+ * @returns {object} `{ order, keys, indexes, now, best, saved, changed, blind, source }`
  *   order  the stops with a point, in the suggested order, then the ones without
+ *   indexes  that order as indexes into the problem's points
  *   now / best  `{ m, s }` for today's order and for the suggested one
  */
-export function suggestRoute(stops, kitchen, matrix, { roundTrip = true } = {}) {
+export function suggestRoute(stops, kitchen, matrix, { roundTrip = true, pick = null } = {}) {
   const problem = routeProblem(stops, kitchen);
   const how = { start: problem.start, roundTrip: roundTrip && problem.start >= 0 };
 
-  const picked = bestOrder(matrix.time, how);
+  const picked = Array.isArray(pick) && pick.length === problem.current.length
+    ? pick
+    : bestOrder(matrix.time, how);
   const measure = (order) => ({
     m: Math.round(tourCost(matrix.dist, order, how)),
     s: Math.round(tourCost(matrix.time, order, how)),
@@ -572,13 +582,46 @@ export function suggestRoute(stops, kitchen, matrix, { roundTrip = true } = {}) 
   return {
     order,
     keys: order.map((stop) => stop.key),
+    indexes: chosen,
     now,
     best,
     saved: { m: Math.max(0, now.m - best.m), s: Math.max(0, now.s - best.s) },
     changed: chosen.some((index, at) => index !== problem.current[at]),
     blind: problem.blind,
-    source: matrix.source || 'line',
+    source: matrix.measured
+      ? measuredAs(matrix, [problem.current, chosen], how)
+      : (matrix.source || 'line'),
   };
+}
+
+/**
+ * A drive as the places it goes through: out of the kitchen when there is
+ * one, the stops in their order, and back when the van comes back.
+ *
+ * @param {number[]} order  indexes of the stops
+ * @param {object}   how    `{ start, roundTrip }` as `tourCost` takes them
+ * @returns {number[]} indexes, the kitchen's included
+ */
+export function driveOf(order, { start = -1, roundTrip = false } = {}) {
+  const drive = [...(start >= 0 ? [start] : []), ...order];
+  if (roundTrip && start >= 0 && order.length) drive.push(start);
+  return drive;
+}
+
+/** 'road' | 'mixed' | 'line': how much of these orders' stretches a matrix has measured. */
+export function measuredAs(matrix, orders, how) {
+  let all = 0;
+  let known = 0;
+  for (const order of orders) {
+    const drive = driveOf(order, how);
+    for (let i = 0; i < drive.length - 1; i += 1) {
+      if (drive[i] === drive[i + 1]) continue;
+      all += 1;
+      if (matrix.measured?.[drive[i]]?.[drive[i + 1]]) known += 1;
+    }
+  }
+  if (!all || !known) return 'line';
+  return known === all ? 'road' : 'mixed';
 }
 
 /* --- A picture of it --------------------------------------------------------------- */
@@ -623,6 +666,11 @@ const coord = (point) => `${point.lat},${point.lng}`;
 /** Opens the phone's map with directions to a point, driving. */
 export const directionsUrl = (point) => (isPoint(point)
   ? `https://www.google.com/maps/dir/?api=1&destination=${coord(point)}&travelmode=driving`
+  : '');
+
+/** The same on an iPhone's own Maps, which every iPhone has (Google's it may not). */
+export const appleDirectionsUrl = (point) => (isPoint(point)
+  ? `https://maps.apple.com/?daddr=${coord(point)}&dirflg=d`
   : '');
 
 /** Shows a point on the map, to check it is where it should be. */
@@ -869,12 +917,18 @@ export function checkedLeg(stored, from, to) {
  * somebody already drove between them — in that direction or, failing that,
  * the other way round, which out here is the same road.
  *
+ * A road a van drove comes first: it is the way that was really taken, the
+ * farm's own lane included. Where there is none, `asked` may know one — the
+ * road a map provider drew between the two points (js/data/maps.js). Such a
+ * leg carries `asked: true`, so whoever draws it can say whose it is.
+ *
  * @param {{ key: string, point: object }[]} chain   from `driveChain`
  * @param {Object<string, object>} learned           `legId` → `{ line, m, s }`
- * @returns {{ legs: (null | { from: string, to: string, m: number, s: number, path: number[][] })[],
- *   complete: boolean }}
+ * @param {Function} [asked]   (fromPoint, toPoint) → `{ path, m, s }` | null
+ * @returns {{ legs: (null | { from: string, to: string, m: number, s: number, path: number[][],
+ *   asked?: boolean })[], complete: boolean }}
  */
-export function knownLegs(chain, learned = {}) {
+export function knownLegs(chain, learned = {}, asked = null) {
   const legs = [];
   for (let i = 0; i < (chain || []).length - 1; i += 1) {
     const from = chain[i];
@@ -883,6 +937,10 @@ export function knownLegs(chain, learned = {}) {
     if (!found) {
       const back = checkedLeg(learned[legId(to.key, from.key)], to.point, from.point);
       if (back) found = { ...back, path: [...back.path].reverse() };
+    }
+    if (!found && asked) {
+      const drawn = asked(from.point, to.point);
+      if (drawn?.path?.length >= 2) found = { path: drawn.path, m: drawn.m, s: drawn.s, asked: true };
     }
     legs.push(found ? { from: from.key, to: to.key, ...found } : null);
   }

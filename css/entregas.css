@@ -358,6 +358,9 @@ body[data-mode="delivery"] .sheet { max-width: 560px; }
   background: rgba(255, 255, 255, .78); border-radius: 0 6px 0 0;
 }
 .ent-nav__map .leaflet-control-attribution a { color: inherit; }
+/* Whoever's the picture is gets said in full, on two lines if it takes two —
+   and never under the button at the map's other corner. */
+.ent-nav__map .leaflet-control-attribution { max-width: calc(100vw - 84px); white-space: normal; }
 /* The panel's rounded top comes up over the last 16px of the map: whatever
    sits at the map's foot — the credit, above all — stands clear of it. */
 .ent-nav__map .leaflet-bottom { bottom: 16px; }
@@ -372,6 +375,20 @@ body[data-mode="delivery"] .sheet { max-width: 560px; }
 .ent-nav__locate svg { width: 26px; height: 26px; }
 .ent-nav__locate:active { background: var(--ink-50); }
 .ent-nav__locate[hidden] { display: none; }
+
+/* Streets, or the view from above. There only when the kitchen has a key for it. */
+.ent-nav__layers {
+  position: absolute; right: var(--s3); top: var(--s3); z-index: 1100;
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 42px; padding: 0 14px 0 11px; border-radius: var(--r-full);
+  background: var(--surface); color: var(--text); font-size: var(--fs-sm); font-weight: 650;
+  box-shadow: 0 2px 10px rgba(20, 23, 27, .28); touch-action: manipulation;
+}
+.ent-nav__layers svg { width: 19px; height: 19px; color: var(--brand-600); }
+.ent-nav__layers:active { background: var(--ink-50); }
+.ent-nav__layers[hidden] { display: none; }
+/* …and what the phone has to say about its GPS goes under it, not behind it. */
+.ent-nav__layers:not([hidden]) ~ .ent-nav__gps { top: calc(var(--s3) + 50px); }
 
 /* The phone will not say where it is. */
 .ent-nav__gps {

@@ -19,7 +19,7 @@ distinto de cero si alguna regla no se comporta como debe.
 
 ## Qué cubren
 
-265 comprobaciones, cada una escrita como «esto debe permitirse» o «esto debe
+277 comprobaciones, cada una escrita como «esto debe permitirse» o «esto debe
 negarse»:
 
 - **Anónimos** no leen nada.
@@ -59,6 +59,11 @@ negarse»:
   propios. La oficina lee y corrige las dos cosas. Un cliente no lee la nota
   que los repartidores escribieron sobre su propia casa; una cuenta
   cualquiera, un anónimo y un teléfono dado de baja no alcanzan nada de esto.
+- **La clave del mapa** (`routes/maps`): la escribe la oficina y la leen los
+  teléfonos de entregas. Un teléfono no puede cambiarla, ni poner otra en su
+  lugar, ni vaciarla escribiendo una ruta encima, ni encontrarla listando las
+  rutas. Un cliente, una cuenta cualquiera, un anónimo y un teléfono dado de
+  baja no la leen. No se borra: se quita escribiéndole encima.
 
 ## Notas
 

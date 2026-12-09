@@ -13,6 +13,7 @@ import {
 } from './harness.mjs';
 import { ADMIN, WHERE, baseSeed, roadLine } from './seeds.mjs';
 import { phoneLogin, courierCode } from '../../js/lib/pin.js';
+import { GOOD_KEY, CREDIT } from '../esri-fake.mjs';
 
 const SHOTS = process.env.SHOTS || '';
 const shot = async (app, name) => { if (SHOTS) await app.page.screenshot({ path: `${SHOTS}/${name}.png` }); };
@@ -34,6 +35,9 @@ docs[`deliveryDays/${DAY}_l1`] = {
 };
 docs['placeNotes/fB:b1'] = { key: 'fB:b1', farmId: 'fB', locationId: 'b1', text: 'Portón azul', at: Date.now() - 86400000, by: 'Juan Reparte' };
 docs['roadLegs/fA:a1>fB:b1'] = { from: 'fA:a1', to: 'fB:b1', line: roadLine(WHERE['fA:a1'], WHERE['fB:b1']), m: 7160, s: 560, at: Date.now() - 86400000, by: 'Juan Reparte' };
+// The kitchen has a key with the map provider, and it runs out in ten days.
+const inTenDays = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto' }).format(new Date(Date.now() + 10 * 86400000));
+docs['routes/maps'] = { esriKey: GOOD_KEY, expires: inTenDays, credit: CREDIT, updatedByName: 'Alan Oficina' };
 const CODE = 'K7M2X9QD';
 const login = phoneLogin(CODE);
 docs[`deliveryAccounts/${login.email}`] = { email: login.email, code: CODE, label: 'Van 1', account: 'missing' };
@@ -74,6 +78,15 @@ await phone.page.getByRole('button', { name: 'Deliver', exact: true }).click();
 check('the delivery screen', await until(async () => /next stop \| 1 of 3 \|.*1 \| bag \| 2 \| people \| 3 \| meals.*office note \| Ana López: Dejar con el encargado · Today: Recoge su hermano.*Confirm drop-off \| Quick note \| Google Maps/i.test(await panelText()), { ms: 10000 }), await panelText());
 await sleep(700);
 await shot(phone, 'en-03-deliver');
+// The view from above, and back.
+const layers = phone.page.locator('.ent-nav__layers');
+check('the switch for the satellite view', await until(async () => (await layers.innerText()).trim() === 'Satellite'), await layers.innerText());
+await layers.click();
+check('and the way back to the streets', await until(async () => (await layers.innerText()).trim() === 'Streets'
+  && /Powered by Esri/.test(await phone.page.locator('.leaflet-control-attribution').innerText())));
+await shot(phone, 'en-03b-satellite');
+await layers.click();
+await until(async () => (await layers.innerText()).trim() === 'Satellite');
 await phone.page.locator('.ent-nav__panel .ent-onote').click();
 await until(async () => (await phone.sheet().innerText()).includes('It can’t be changed from here'));
 await phone.sheet().locator('.sheet__head button').click();
@@ -159,6 +172,18 @@ const before = await missingOn(panel);
 await panel.page.goto(`${site.origin}/#/entregas`);
 check('the screen', await until(async () => (await panel.says('Drivers')) && (await panel.says('Phones')), { ms: 12000 }), await panel.text());
 await shot(panel, 'en-07-panel');
+// The map provider's key: about to run out, tried, and how to make another.
+check('a key about to run out is announced',
+  await until(async () => /The map key is about to run out\. It runs out on .*\(10 days left\)\./.test(await panel.text()), { ms: 10000 }), await panel.text());
+check('the key\'s card', /Map: satellite and roads/i.test(await panel.text()) && (await panel.says('Esri key saved')) && (await panel.says('It ends in …')));
+await panel.page.getByRole('button', { name: 'Try the key' }).click();
+check('trying the key says what it is good for',
+  await until(async () => /Satellite view: ready\..*Roads: ready\. As a trial a short road next to the kitchen was asked for and it came back: [\d.]+ km · \d+ min\./s.test(await panel.text()), { ms: 10000 }), await panel.text());
+await panel.page.getByRole('button', { name: 'Change the key' }).click();
+await until(async () => { const words = await panel.sheet().innerText(); return words.includes('How to get the key') && words.includes('Try it and save') && words.includes('Don’t add a card'); });
+await shot(panel, 'en-07b-key-sheet');
+await panel.sheet().locator('.sheet__head button').click();
+await sleep(500);
 await panel.page.locator('.item', { hasText: 'Van 1' }).click();
 await until(async () => (await panel.sheet().innerText()).includes('Activation code'));
 check('a phone whose account is missing says what to create by hand',
@@ -185,6 +210,8 @@ await sleep(500);
 await panel.page.locator('.card', { hasText: 'Libreta 1' }).getByRole('button', { name: 'See and order the route' }).click();
 check('a route', await until(() => panel.says('Route order'), { ms: 10000 }), await panel.text());
 check('a stop with a note says so', await until(async () => /Campo Sur[^|]*\|[^|]*\|[^|]*\| Has a note/.test(await panel.text())), await panel.text());
+await panel.page.getByRole('button', { name: 'Find the best order' }).click();
+check('the best order, measured by road', await until(async () => /\(by road\)/.test(await panel.text()), { ms: 20000 }), await panel.text());
 await panel.page.locator('.rp__row', { hasText: 'Campo Sur' }).locator('.rp__more').click();
 await until(async () => { const words = await panel.sheet().innerText(); return words.includes('Saved by') && /drivers’ quick note/i.test(words) && words.includes('Change the note'); });
 await panel.sheet().locator('.sheet__head button').click();

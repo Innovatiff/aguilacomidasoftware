@@ -20,9 +20,12 @@ import { icon } from '../lib/icons.js';
 import { button, alert, switchRow, badge } from './kit.js';
 import { sortable } from './sortable.js';
 import {
-  routeProblem, suggestRoute, lineMatrix, tourCost, project, pinUrl, isPoint,
+  routeProblem, suggestRoute, lineMatrix, tourCost, project, pinUrl, isPoint, driveOf, measuredAs,
 } from '../lib/route.js';
-import { anyMatrix } from '../data/roads.js';
+import {
+  anyMatrix, knownMatrix, measureDrives, canAskRoads,
+} from '../data/roads.js';
+import { mapKey } from '../data/map-provider.js';
 import { t } from '../lib/i18n.js';
 
 /* --- Words -------------------------------------------------------------------- */
@@ -42,9 +45,25 @@ export function driveWords(seconds) {
   return rest ? `${hours} h ${rest} min` : `${hours} h`;
 }
 
-const sourceWords = (source) => (source === 'road'
-  ? t('por carretera')
-  : t('en línea recta, estimado'));
+const sourceWords = (source) => {
+  if (source === 'road') return t('por carretera');
+  if (source === 'mixed') return t('por carretera, con tramos estimados');
+  return t('en línea recta, estimado');
+};
+
+/** Why a drive could not be measured by road this time, for whoever asked. */
+function roadTrouble(error) {
+  switch (error?.kind) {
+    case 'offline': return t('Sin señal no se puede medir por carretera: esta vez es un estimado.');
+    case 'key': return t('La clave del mapa ya no sirve (venció o se cambió): hay que poner otra en el panel, en Entregas. Esta vez es un estimado.');
+    case 'refused': return t('El servicio de mapas no dejó medir por carretera: puede haberse acabado lo gratis de este mes. Esta vez es un estimado.');
+    case 'cap': return t('Hoy ya se midió muchas veces por carretera desde este equipo. Esta vez es un estimado.');
+    default: return t('No se pudo medir por carretera. Esta vez es un estimado.');
+  }
+}
+
+/** How many times the arithmetic may change its mind and have another drive measured. */
+const ROUNDS = 5;
 
 /* --- The picture ---------------------------------------------------------------- */
 
@@ -109,7 +128,7 @@ export function routePlan(props) {
   let found = null;        // the suggestion, once asked for
   let showing = 'now';     // which order the picture and the list show
   let busy = false;
-  let roads = null;        // { sig, matrix } — real distances for these very points
+  let trouble = '';        // why the last search could not be measured by road
   let stopSort = null;
 
   const node = h('div.rp.stack.stack-4');
@@ -119,52 +138,63 @@ export function routePlan(props) {
     ...stops.map((stop) => [stop.key, stop.point?.lat ?? null, stop.point?.lng ?? null]),
   ]);
 
-  /** What an order costs, by road when the roads for these points are known. */
+  /** The roads between these points as this device knows them — asking nobody. */
+  const table = (points) => (now.byRoad !== false && mapKey() ? knownMatrix(points) : lineMatrix(points));
+
+  /** What an order costs: by road where its stretches were measured, and said as what it is. */
   function measure(stops) {
     const problem = routeProblem(stops, now.kitchen);
     if (problem.points.length < 2) return null;
-    // The same points in another order are the same roads: ask by set, not by order.
-    const known = roads && roads.set === setOf(problem.placed) ? roads : null;
-    const matrix = known ? reorder(known, problem) : lineMatrix(problem.points);
+    const matrix = table(problem.points);
     const how = { start: problem.start, roundTrip: now.roundTrip && problem.start >= 0 };
     return {
       m: Math.round(tourCost(matrix.dist, problem.current, how)),
       s: Math.round(tourCost(matrix.time, problem.current, how)),
-      source: matrix.source,
+      source: matrix.measured ? measuredAs(matrix, [problem.current], how) : matrix.source,
     };
-  }
-
-  const setOf = (placed) => JSON.stringify([
-    isPoint(now.kitchen) ? [now.kitchen.lat, now.kitchen.lng] : null,
-    ...placed.map((stop) => stop.key).sort(),
-    ...placed.map((stop) => `${stop.point.lat},${stop.point.lng}`).sort(),
-  ]);
-
-  /** A matrix asked for one order of the points, re-indexed for another. */
-  function reorder(known, problem) {
-    const offset = problem.start >= 0 ? 1 : 0;
-    const where = [
-      ...(offset ? [0] : []),
-      ...problem.placed.map((stop) => known.index.get(stop.key)),
-    ];
-    const pick = (grid) => where.map((i) => where.map((j) => grid[i][j]));
-    return { dist: pick(known.matrix.dist), time: pick(known.matrix.time), source: known.matrix.source };
   }
 
   async function search() {
     if (busy) return;
     busy = true;
+    trouble = '';
     draw();
     try {
+      const byRoad = now.byRoad !== false;
       const problem = routeProblem(now.stops, now.kitchen);
-      const matrix = await anyMatrix(problem.points, { byRoad: now.byRoad !== false });
-      const offset = problem.start >= 0 ? 1 : 0;
-      roads = {
-        set: setOf(problem.placed),
-        matrix,
-        index: new Map(problem.placed.map((stop, i) => [stop.key, i + offset])),
-      };
-      found = suggestRoute(now.stops, now.kitchen, matrix, { roundTrip: now.roundTrip });
+      const how = { start: problem.start, roundTrip: now.roundTrip && problem.start >= 0 };
+      const weigh = async (pick = null) => suggestRoute(now.stops, now.kitchen,
+        await anyMatrix(problem.points, { byRoad }), { roundTrip: now.roundTrip, pick });
+
+      let pick = await weigh();
+      if (byRoad && canAskRoads()) {
+        // Measure the drive as it is and the drive the arithmetic likes; what
+        // those teach about the roads may change what it likes; measure that.
+        const measured = [];
+        try {
+          for (let round = 0; round < ROUNDS; round += 1) {
+            const asked = await measureDrives(problem.points,
+              [driveOf(problem.current, how), driveOf(pick.indexes, how)]);
+            measured.push(pick.indexes);
+            if (!asked) break;
+            pick = await weigh();
+          }
+        } catch (error) {
+          trouble = roadTrouble(error);
+          pick = await weigh();
+        }
+        // Out of turns with an order nobody measured still in hand: the best
+        // of the ones that were measured is the answer that can be stood behind.
+        if (pick.source !== 'road') {
+          let best = null;
+          for (const order of measured) {
+            const tried = await weigh(order);
+            if (tried.source === 'road' && (!best || tried.best.s < best.best.s)) best = tried;
+          }
+          if (best) pick = best;
+        }
+      }
+      found = pick;
       showing = found.changed ? 'best' : 'now';
     } finally {
       busy = false;
@@ -221,11 +251,16 @@ export function routePlan(props) {
 
   function suggestion() {
     if (!found) return null;
+    const warning = trouble ? alert(trouble, 'warn') : null;
     if (!found.changed) {
-      return alert(t('El orden actual ya es el mejor que encontramos: {km} · {time} manejando ({how}).', {
+      return h('div.stack.stack-3', alert(t('El orden actual ya es el mejor que encontramos: {km} · {time} manejando ({how}).', {
         km: kmWords(found.now.m), time: driveWords(found.now.s), how: sourceWords(found.source),
-      }), 'ok');
+      }), 'ok'), warning);
     }
+    return h('div.stack.stack-3', warning, offer());
+  }
+
+  function offer() {
     return h('div.rp__offer',
       h('div.rp__offert', t('Mejor orden encontrado')),
       h('div.rp__offern',

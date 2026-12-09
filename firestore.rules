@@ -445,12 +445,19 @@ service cloud.firestore {
     // A libreta's route: the order its stops are driven in, and where the
     // vans leave from. Read and corrected from the road as well as from the
     // office; never deleted, because the morning's delivery reads it.
+    //
+    // One document here is not a route: `routes/maps`, the kitchen's key with
+    // its map provider (satellite picture, roads). It sits here because this
+    // is exactly who should reach it — the office writes it, the delivery
+    // phones read it, and a client of the kitchen cannot read anything in
+    // here at all. A phone may read it and never write it.
     match /routes/{routeId} {
       allow get: if isAdmin() || isDelivery();
       allow list: if isAdmin();
       allow create, update: if isAdmin();
       // A phone writes the fields a route is made of, and no others.
       allow create, update: if isDelivery()
+        && routeId != 'maps'
         && request.resource.data.keys().hasOnly([
              'lineId', 'order', 'extra', 'roundTrip', 'recorded', 'optimized',
              'kitchen', 'updatedAt', 'updatedByName',

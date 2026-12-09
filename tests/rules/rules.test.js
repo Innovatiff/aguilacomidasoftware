@@ -593,6 +593,22 @@ await check('the kitchen writes the office\'s notes for a stop on today\'s deliv
   setDoc(doc(admin, 'deliveryDays/2026-12-08_l1'), { notes: { 'fA:loc_a': [{ name: 'Ana', text: 'Dejar con el encargado' }] } }, { merge: true }), true);
 
 await check('the office deletes a road that was learned wrong', deleteDoc(doc(admin, 'roadLegs/kitchen>fA:loc_a')), true);
+
+// The kitchen's key with its map provider: `routes/maps`. The office writes
+// it, the phones read it, nobody else comes near it.
+const MAPKEY = { esriKey: 'AAPTkey', expires: '2027-12-01', credit: 'Source: Esri', updatedAt: new Date(), updatedByName: 'Alan' };
+await check('the office saves the map provider\'s key', setDoc(doc(admin, 'routes/maps'), MAPKEY), true);
+await check('a phone reads the map provider\'s key', getDoc(doc(phone, 'routes/maps')), true);
+await check('a phone cannot put a key of its own in its place', setDoc(doc(phone, 'routes/maps'), { ...MAPKEY, esriKey: 'mine' }), false);
+await check('a phone cannot change the key', updateDoc(doc(phone, 'routes/maps'), { esriKey: 'mine' }), false);
+await check('a phone cannot wipe the key by writing a route over it',
+  setDoc(doc(phone, 'routes/maps'), { lineId: 'maps', order: [], updatedAt: new Date(), updatedByName: 'Juan' }), false);
+await check('a phone cannot list the routes, the key among them', getDocs(collection(phone, 'routes')), false);
+await check('the office takes the key away by writing over it', setDoc(doc(admin, 'routes/maps'), { ...MAPKEY, esriKey: '' }), true);
+await check('…because nothing in routes is deleted, the key\'s document included', deleteDoc(doc(admin, 'routes/maps')), false);
+await check('a client cannot read the map provider\'s key', getDoc(doc(rafa, 'routes/maps')), false);
+await check('an account on no list cannot read the map provider\'s key', getDoc(doc(outsider, 'routes/maps')), false);
+await check('anon cannot read the map provider\'s key', getDoc(doc(anon, 'routes/maps')), false);
 await check('a client cannot read the roads the vans drive', getDocs(collection(rafa, 'roadLegs')), false);
 await check('an account on no list cannot read the roads the vans drive', getDocs(collection(outsider, 'roadLegs')), false);
 await check('a client cannot read the drivers\' notes about their own house', getDoc(doc(rafa, 'placeNotes/fA:loc_a')), false);
@@ -621,6 +637,7 @@ await check('a phone that was cut off no longer lists the farms', getDocs(collec
 await check('a phone that was cut off no longer reads the route', getDoc(doc(phone, 'routes/l1')), false);
 await check('a phone that was cut off can no longer save a point', updateDoc(doc(phone, 'farms/fA'), { 'geo.loc_a': POINT }), false);
 await check('a phone that was cut off no longer reads or writes notes', setDoc(doc(phone, 'placeNotes/fA:loc_a'), NOTE), false);
+await check('a phone that was cut off no longer reads the map provider\'s key', getDoc(doc(phone, 'routes/maps')), false);
 
 console.log('\n--- The first administrator ------------------------------------');
 

@@ -75,6 +75,8 @@ export const PATHS = {
   list:      '<path d="M8.5 6h12M8.5 12h12M8.5 18h12"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
   target:    '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
   map:       '<path d="m3 6.5 6-2.5 6 2.5 6-2.5v13.5l-6 2.5-6-2.5-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/>',
+  // The other picture of the same map: streets, or the view from above.
+  layers:    '<path d="m12 3.5 9 4.75-9 4.75-9-4.75z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5"/><path d="m3.5 16.25 8.5 4.5 8.5-4.5"/>',
   clipboard: '<rect x="8" y="2.5" width="8" height="4" rx="1.5"/><path d="M16 4.5h2a2 2 0 0 1 2 2V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2h2"/><path d="M8.5 12h7M8.5 16h4"/>',
 };
 
