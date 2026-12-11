@@ -79,6 +79,7 @@ export const PATHS = {
   layers:    '<path d="m12 3.5 9 4.75-9 4.75-9-4.75z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5"/><path d="m3.5 16.25 8.5 4.5 8.5-4.5"/>',
   clipboard: '<rect x="8" y="2.5" width="8" height="4" rx="1.5"/><path d="M16 4.5h2a2 2 0 0 1 2 2V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2h2"/><path d="M8.5 12h7M8.5 16h4"/>',
   bag:       '<path d="M5.6 8.5h12.8l1.1 11a1.5 1.5 0 0 1-1.5 1.65H6A1.5 1.5 0 0 1 4.5 19.5z"/><path d="M8.75 11V6.75a3.25 3.25 0 0 1 6.5 0V11"/>',
+  navigate:  '<path d="M3.5 11 21 3l-8 17.5-2.2-7.3z"/>',
 };
 
 /** `icon('truck')` -> an <svg> element. */

@@ -2587,6 +2587,10 @@ export const EN = {
   "Paradas": "Stops",
   "Hoy, en este orden": "Today, in this order",
   "Entregas con cara nueva: inicio con la carga del día parada por parada, teclado más grande y el botón de confirmar siempre a la mano": "A new look for Entregas: the day’s load stop by stop on the home screen, a bigger keypad, and the confirm button always within reach",
+  "Créditos del mapa": "Map credits",
+  "Centrar": "Re-center",
+  "Ver el camino hasta la parada": "Show the way to the stop",
+  "El mapa de Entregar sigue a la camioneta mientras maneja, con botón «Centrar»; y el crédito de Esri ahora es una etiqueta chica": "The Entregar map now follows the van while it drives, with a “Re-center” button; and the Esri credit is now a small tag",
 };
 
 /** Sentences the panel wrote to the database earlier, with their variable parts. */

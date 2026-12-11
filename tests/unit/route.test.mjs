@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 
 const {
   routeStops, pointCount, pointOf, pointFrom, isPoint, geoKey,
-  straight, lineMatrix, tourCost, bestOrder, suggestRoute, routeProblem, project,
+  straight, bearing, lineMatrix, tourCost, bestOrder, suggestRoute, routeProblem, project,
   directionsUrl, pinUrl, EXACT_MAX,
 } = await import('../../js/lib/route.js');
 
@@ -100,6 +100,20 @@ test('straight-line distance is right to within a few metres', () => {
   // And one of longitude at 42° north is about 82.6 km.
   assert.ok(Math.abs(straight({ lat: 42, lng: -82 }, { lat: 42, lng: -83 }) - 82634) < 200);
   assert.equal(straight({ lat: 42, lng: -82 }, { lat: 42, lng: -82 }), 0);
+});
+
+test('the way from one point to another is said in degrees from north, clockwise', () => {
+  const here = { lat: 42.053, lng: -82.599 };
+  const near = (got, want) => assert.ok(Math.abs(got - want) < 0.5, `${got} is not ${want}`);
+  near(bearing(here, { lat: 42.063, lng: -82.599 }), 0);
+  near(bearing(here, { lat: 42.053, lng: -82.589 }), 90);
+  near(bearing(here, { lat: 42.043, lng: -82.599 }), 180);
+  near(bearing(here, { lat: 42.053, lng: -82.609 }), 270);
+  // North-east out here is not 45 on the nose: a degree of longitude is shorter than one of latitude.
+  const diagonal = bearing(here, { lat: 42.063, lng: -82.589 });
+  assert.ok(diagonal > 30 && diagonal < 45, String(diagonal));
+  assert.equal(bearing(here, here), null);
+  assert.equal(bearing(here, null), null);
 });
 
 test('the matrix is square, symmetric and zero on its diagonal', () => {

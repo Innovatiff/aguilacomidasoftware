@@ -324,14 +324,38 @@ const roadsOn = (app) => app.page.locator('.leaflet-overlay-pane path').evaluate
   .filter(([colour]) => colour && colour !== 'none'));
 const panelText = async () => (await phone.page.locator('.ent-nav__panel').innerText()).replace(/\s*\n\s*/g, ' | ');
 const dayNow = () => read(`deliveryDays/${DAY}_l1`);
-/** Whether the map is still keeping the van and the stop in view by itself, with the stop's pin on the screen. */
+/** Whether the map is on the stop in hand by its own doing: its pin and the van framed together, and nothing to press to get the map back. */
 const inView = (app) => until(() => app.page.evaluate(() => {
   const box = document.querySelector('.ent-nav__mapwrap').getBoundingClientRect();
   const pin = document.querySelector('.ent-mark--next')?.getBoundingClientRect();
   const van = document.querySelector('.ent-van')?.getBoundingClientRect();
   const inside = (one) => one && one.left >= box.left && one.right <= box.right && one.top >= box.top && one.bottom <= box.bottom;
-  return inside(pin) && (!van || inside(van)) && document.querySelector('.ent-nav__locate').hidden;
+  return inside(pin) && (!van || inside(van)) && document.querySelector('.ent-nav').dataset.view === 'both'
+    && document.querySelector('.ent-nav__locate').hidden;
 }), { ms: 5000 });
+/** Where the map is looking, and where the van and the stop in hand are drawn in its box — 0 to 1, across and down. */
+const camera = (app) => app.page.evaluate(() => {
+  const box = document.querySelector('.ent-nav__mapwrap').getBoundingClientRect();
+  const at = (one) => {
+    const drawn = one?.getBoundingClientRect();
+    return drawn ? [(drawn.left + drawn.width / 2 - box.left) / box.width, (drawn.top + drawn.height / 2 - box.top) / box.height] : null;
+  };
+  return {
+    view: document.querySelector('.ent-nav').dataset.view,
+    van: at(document.querySelector('.ent-van')),
+    pin: at(document.querySelector('.ent-mark--next')),
+    centrar: !document.querySelector('.ent-nav__locate').hidden,
+    whole: !document.querySelector('.ent-nav__whole').hidden,
+    arrow: !!document.querySelector('.ent-van.is-moving'),
+    squares: [...new Set([...document.querySelectorAll('img.leaflet-tile')].map((img) => new URL(img.src).pathname.split('/').filter(Boolean)[0]))],
+  };
+});
+/** Whether the map is on the van: the van near the middle, close in, and the whole way one button off. */
+const onVan = (app) => until(async () => {
+  const now = await camera(app);
+  return now.view === 'drive' && now.van && Math.abs(now.van[0] - 0.5) <= 0.25 && Math.abs(now.van[1] - 0.5) <= 0.25
+    && !now.centrar && now.whole && now.squares.includes('17');
+}, { ms: 8000 });
 
 await phone.page.getByRole('button', { name: 'Entregar', exact: true }).click();
 check('Entregar opens on a map, with the first stop of the route under it and what to carry to its door',
@@ -392,7 +416,12 @@ check('nothing says the van has left while it is still at the kitchen', !today.s
 const drive = async (from, to) => {
   for (const at of driveBetween(from, to)) { await phone.moveTo(at.lat, at.lng, 6); await sleep(45); }
 };
+same('standing at the kitchen the map shows the way to the first door, and offers nothing to press on it',
+  [(await camera(phone)).view, (await camera(phone)).centrar, (await camera(phone)).whole, (await camera(phone)).arrow], ['both', false, false, false]);
 await drive(WHERE.kitchen, WHERE['fA:a1']);
+check('driving, the van is an arrow the way it is going', (await camera(phone)).arrow, JSON.stringify(await camera(phone)));
+check('and the map has gone onto the van and come three kilometres with it: the van near the middle, close in, the whole way one button off',
+  await onVan(phone), JSON.stringify(await camera(phone)));
 today = await until(async () => { const found = await dayNow(); return found?.startedAt ? found : null; });
 same('leaving the kitchen is written down by itself, with who is driving',
   [today?.courier?.name, today?.courier?.packerId], ['Juan Reparte', 'p1']);
@@ -478,10 +507,20 @@ await phone.page.mouse.move(195, 250);
 await phone.page.mouse.down();
 await phone.page.mouse.move(120, 180, { steps: 6 });
 await phone.page.mouse.up();
-check('dragging the map leaves it where it was put, and offers the way back',
-  await until(async () => !(await phone.page.locator('.ent-nav__locate').isHidden())));
+check('dragging the map leaves it where it was put, and offers the way back by name',
+  await until(async () => { const now = await camera(phone); return now.view === 'free' && now.centrar && !now.whole; })
+  && (await phone.page.locator('.ent-nav__locate').innerText()).trim() === 'Centrar', JSON.stringify(await camera(phone)));
 await phone.page.locator('.ent-nav__locate').click();
-check('and "back to where I am" frames the van and the stop again', await inView(phone));
+check('«Centrar» puts the map on the van, close in, and the way back is gone again', await onVan(phone), JSON.stringify(await camera(phone)));
+await phone.page.locator('.ent-nav__whole').click();
+check('from there the way to the stop in hand, whole, is one button off: the van and the door both on the screen, until the map is centred again',
+  await until(async () => {
+    const now = await camera(phone);
+    const inside = (at) => !!at && at.every((part) => part > 0.04 && part < 0.96);
+    return now.view === 'both' && now.centrar && !now.whole && inside(now.van) && inside(now.pin);
+  }), JSON.stringify(await camera(phone)));
+await phone.page.locator('.ent-nav__locate').click();
+check('and «Centrar» again goes back to the van', await onVan(phone), JSON.stringify(await camera(phone)));
 
 /* ================================================================================== */
 section('Delivering: the notes');

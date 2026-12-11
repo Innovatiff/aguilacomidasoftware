@@ -316,6 +316,18 @@ export function straight(a, b) {
 }
 
 /**
+ * The way from one point to another: degrees from north, clockwise — 0 is
+ * north, 90 is east. Null when they are the same point, or either is missing.
+ */
+export function bearing(a, b) {
+  if (!isPoint(a) || !isPoint(b) || (a.lat === b.lat && a.lng === b.lng)) return null;
+  const dLng = rad(b.lng - a.lng);
+  const y = Math.sin(dLng) * Math.cos(rad(b.lat));
+  const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(dLng);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+/**
  * What a road adds to a straight line out here. Concession roads run on a
  * grid, so getting anywhere is two sides of a triangle — between 1 (dead
  * ahead) and 1.41 (the far corner). Used only until real road distances are

@@ -1760,6 +1760,66 @@ que en un teléfono de 360×470 el botón grande y los dos chicos quedan enteros
 y en pantalla aunque la nota haya que deslizarla, y que la lista del día no
 tiene nada que se pueda tocar.
 
+### Versión 92: el mapa sigue a la camioneta, y el crédito de Esri en chico
+
+**El mapa de *Entregar* se porta como el de un coche.**
+
+- **Abre mostrando el camino**: la camioneta y la parada en turno, juntas en
+  la pantalla. Es la pregunta de quien está parado en la cocina, o en una
+  puerta que acaba de entregar: ¿dónde queda la siguiente?
+- **En cuanto la camioneta se mueve, el mapa se va con ella**: de cerca, las
+  calles pasando por debajo y la camioneta quieta en la pantalla, un poco
+  atrás del centro para que se vea más camino por delante que por detrás. Se
+  da cuenta sola: va a paso de manejar (unos 9 km/h), o ya se alejó 40 m de
+  donde estaba parada.
+- **La camioneta ya no salta** de una lectura del GPS a la siguiente: se
+  desliza. Manejando es una flecha que apunta hacia donde va; parada frente a
+  la puerta vuelve a ser un punto, y el número de la parada se lee debajo.
+- **Qué tan cerca**: muy cerca en un patio y al acercarse a la puerta (350 m);
+  un poco más lejos a velocidad de carretera. No cambia de opinión en cada
+  alto: cada cambio es otro juego de cuadros que pedir.
+- **Al confirmar una parada** el mapa muestra primero dónde queda la que
+  sigue, como antes, y vuelve a seguir a la camioneta en cuanto arranca.
+- **«Centrar»**: si alguien mueve el mapa con la mano, se queda donde lo
+  dejaron y aparece ese botón; al tocarlo, el mapa vuelve a la camioneta.
+- **El camino completo**: mientras el mapa sigue a la camioneta hay un botón
+  redondo que muestra la camioneta y la parada juntas. Se queda así, aunque
+  la camioneta avance, hasta tocar «Centrar».
+
+**El norte sigue arriba**: el mapa no gira hacia donde va la camioneta como
+el de Google. Las calles son imágenes con los nombres pintados y, girado, la
+mitad quedarían de cabeza; hacerlo bien pide otro motor de mapa (dibujado en
+el teléfono, no en imágenes), que es un trabajo aparte.
+
+**El crédito de Esri ya no es un renglón largo.** Es una etiqueta chica en la
+esquina —**Esri ⓘ**— y, al tocarla, dice lo que ellos piden: «Powered by
+Esri» y de quién son las imágenes. Se cierra sola. Quitarlo del todo no se
+puede: es condición para usar su mapa, y sus reglas
+(developers.arcgis.com/documentation/esri-and-data-attribution, pestaña
+*Interactive maps*) dicen cuánto se puede achicar:
+
+- «Powered by Esri»: *"The text must be clearly displayed on the map,
+  application, or in a window that is accessible from a menu or button."*
+- Las fuentes de las imágenes: *"Provide an expandable UI to display all
+  names when they can not be displayed on small screens."* Entre sus ejemplos
+  aceptados está el crédito plegado y el que se abre en un recuadro.
+
+El de **OpenStreetMap** sigue entero y siempre a la vista cuando el mapa es el
+de calles: sus condiciones piden justo eso (*"Do not hide attribution beneath
+UI, behind toggles, or off-screen"*).
+
+**Datos del celular.** Seguir a la camioneta de cerca pide más cuadros de
+mapa que antes. Los de calles pesan poco (unos 4 a 7 KB cada uno, medidos) y
+el teléfono los guarda una semana: el segundo día casi no se pide nada. Los
+de satélite pesan más y no se guardan —así lo piden sus condiciones—, así que
+con la vista de satélite siempre encendida un teléfono gasta más datos; para
+manejar, las calles; el satélite, para ver el patio al llegar.
+
+Probado con un recorrido simulado a paso de camioneta —una lectura por
+segundo, como las da un teléfono— midiendo cuadro por cuadro: la camioneta se
+mantiene en su lugar de la pantalla con medio píxel de diferencia y el mapa
+avanza sin saltos. En un iPhone de verdad falta verlo.
+
 ### Español · English
 
 El panel y la cocina se pueden ver **en español o en inglés**. El botón

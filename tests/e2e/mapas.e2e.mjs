@@ -63,7 +63,14 @@ const panelOf = async (app) => (await app.page.locator('.ent-nav__panel').innerT
 const roadsOn = (app) => app.page.locator('.leaflet-overlay-pane path').evaluateAll((paths) => paths
   .map((path) => [path.getAttribute('stroke'), path.getAttribute('stroke-dasharray') || ''])
   .filter(([colour]) => colour && colour !== 'none'));
-const credit = async (app) => (await app.page.locator('.leaflet-control-attribution').innerText()).replace(/\s+/g, ' ').trim();
+/** The credit in the map's corner as it stands — and, with the provider's tag pressed, what opens from it. */
+const credit = async (app) => (await app.page.locator('.ent-credit').innerText()).replace(/\s+/g, ' ').trim();
+const creditOpened = async (app) => {
+  await app.page.locator('.ent-credit__more').click();
+  const words = (await app.page.locator('.ent-credit__box').innerText()).replace(/\s+/g, ' ').trim();
+  await app.page.locator('.ent-credit__more').click();
+  return [words, await app.page.locator('.ent-credit__box').count()];
+};
 const squares = (app) => app.page.evaluate(() => [...document.querySelectorAll('img.leaflet-tile')].map((img) => new URL(img.src).hostname));
 const asked = (app, kind) => app.esri.filter((one) => one.kind === kind);
 const switchOf = (app) => app.page.locator('.ent-nav__layers');
@@ -192,8 +199,17 @@ check('every stretch is drawn as a road: no straight guide is left',
   JSON.stringify(await roadsOn(phone)));
 check('and the distance to the first stop is by that road, with the minutes',
   await until(async () => /\d\.\d km · \d+ min/.test(await panelOf(phone)) && !/≈/.test(await panelOf(phone))), await panelOf(phone));
-same('a road of theirs on the map is credited to them, next to the streets\' own credit',
-  await credit(phone), '© OpenStreetMap, Powered by Esri');
+same('a road of theirs on the map is credited to them next to the streets\' own credit: a small tag with their name',
+  await credit(phone), '© OpenStreetMap Esri');
+same('pressed, the tag says it in their words — and folds away again',
+  await creditOpened(phone), ['Powered by Esri', 0]);
+same('each of the two can be pressed: the tag\'s place to press does not lie over the streets\' credit, nor the other way round',
+  await phone.page.evaluate(() => ['.ent-credit__line', '.ent-credit__more'].map((which) => {
+    const one = document.querySelector(which);
+    const box = one.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return !!hit && (hit === one || one.contains(hit));
+  })), [true, true]);
 same('nothing of theirs is written to the kitchen\'s database: the road stays on the phone that asked',
   Object.keys(await readAll('roadLegs')), []);
 same('…where five stretches are kept', await phone.page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('aguila.roads.v1')).legs).length), 5);
@@ -238,8 +254,12 @@ check('asked for with the key, by row and column as theirs are named',
   asked(phone, 'tile').length > 0 && asked(phone, 'tile').every((one) => one.token === GOOD_KEY && /\/tile\/1\d\/60\d\d\/44\d\d$/.test(one.path)),
   JSON.stringify(asked(phone, 'tile').slice(0, 2)));
 same('the switch now offers the way back', (await switchOf(phone).innerText()).trim(), 'Calles');
-same('the picture is credited to them in their own words, and the streets\' credit is gone with the streets',
-  await credit(phone), `Powered by Esri · ${CREDIT}`);
+same('the picture is credited to them with the same small tag, and the streets\' credit is gone with the streets',
+  await credit(phone), 'Esri');
+same('pressed, it says whose the picture is, in their own words',
+  await creditOpened(phone), [`Powered by Esri ${CREDIT}`, 0]);
+same('nothing of the credit is long enough to lie across the map',
+  await phone.page.locator('.ent-credit').evaluate((one) => Math.round(one.getBoundingClientRect().width) < 80), true);
 check('the lines that were slate are white over the dark picture',
   (await roadsOn(phone)).some(([colour]) => colour === '#ffffff') && !(await roadsOn(phone)).some(([colour]) => colour === '#3b4654'),
   JSON.stringify(await roadsOn(phone)));

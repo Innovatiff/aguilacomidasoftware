@@ -82,9 +82,22 @@ await shot(phone, 'en-03-deliver');
 const layers = phone.page.locator('.ent-nav__layers');
 check('the switch for the satellite view', await until(async () => (await layers.innerText()).trim() === 'Satellite'), await layers.innerText());
 await layers.click();
-check('and the way back to the streets', await until(async () => (await layers.innerText()).trim() === 'Streets'
-  && /Powered by Esri/.test(await phone.page.locator('.leaflet-control-attribution').innerText())));
+check('and the way back to the streets', await until(async () => (await layers.innerText()).trim() === 'Streets'));
+await phone.page.locator('.ent-credit__more').click();
+check('the picture\'s credit opens from its tag', /Powered by Esri/.test(await phone.page.locator('.ent-credit__box').innerText()));
+await phone.page.locator('.ent-credit__more').click();
 await shot(phone, 'en-03b-satellite');
+// A hand on the map, and the way back onto the van.
+await phone.page.mouse.move(195, 250);
+await phone.page.mouse.down();
+await phone.page.mouse.move(120, 180, { steps: 6 });
+await phone.page.mouse.up();
+check('moved by hand, the map offers the way back in English',
+  await until(async () => !(await phone.page.locator('.ent-nav__locate').isHidden()))
+  && (await phone.page.locator('.ent-nav__locate').innerText()).trim() === 'Re-center', await phone.page.locator('.ent-nav__locate').innerText());
+await phone.page.locator('.ent-nav__locate').click();
+check('and from the van, the way to the stop', await until(async () => !(await phone.page.locator('.ent-nav__whole').isHidden()))
+  && (await phone.page.locator('.ent-nav__whole').getAttribute('aria-label')) === 'Show the way to the stop');
 await layers.click();
 await until(async () => (await layers.innerText()).trim() === 'Satellite');
 await phone.page.locator('.ent-nav__panel .ent-onote').click();

@@ -30,6 +30,14 @@
  * morning; and the streets can be swapped for the view from above. A road a
  * van drove still comes first: it is the one with the farm's lane in it.
  *
+ * **Where the map looks.** It opens on the van and the stop in hand, framed
+ * together: that is the question a driver has standing at the kitchen, or at
+ * a door just handed over — where is the next one. Once the van is moving
+ * the map goes onto the van and stays on it, close in, the streets sliding
+ * under it, as the map of any car does; and at the next door confirmed it
+ * shows the way to the one after. A hand on the map leaves it where the hand
+ * put it, and «Centrar» puts it back on the van.
+ *
  * With no signal it still works: the roads already learned are on the phone,
  * the squares of map already seen are kept (sw.js), and a stop marked stays
  * on the phone until it can go up.
@@ -55,7 +63,7 @@ import {
 } from '../../data/delivery.js';
 import { errorText, saved } from '../../firebase.js';
 import {
-  directionsUrl, appleDirectionsUrl, straight, alongPath, driveChain, knownLegs, checkedLeg, legId, distanceWords, isPoint,
+  directionsUrl, appleDirectionsUrl, straight, bearing, alongPath, driveChain, knownLegs, checkedLeg, legId, distanceWords, isPoint,
   DETOUR, ROAD_SPEED, NOTE_MAX,
 } from '../../lib/route.js';
 import { isApple } from '../device.js';
@@ -82,6 +90,13 @@ const LEFT_KITCHEN = 300;
  * otherwise confirm a house nobody has been to.
  */
 const REST = 1300;
+/** Metres a second. At this pace or more the van is being driven: the map goes onto it. */
+const DRIVING = 2.5;
+/** …and so it is once it is this far from where it stood when the map last showed the way to a stop. */
+const PULLED_AWAY = 40;
+/** On the open road the map stands back a little; in a yard, or coming up to a door, it comes in close. */
+const ZOOM_ROAD = 16;
+const ZOOM_CLOSE = 17;
 
 /** "3 bolsas · 10 personas · 14 comidas". */
 function loadWords(load) {
@@ -109,13 +124,17 @@ export function viewDeliver({ lineId }) {
 
   const mapHost = h('div.ent-nav__map');
   const gpsPill = h('button.ent-nav__gps', { type: 'button', hidden: true });
-  const locate = h('button.ent-nav__locate', {
-    type: 'button', hidden: true, 'aria-label': t('Volver a mi ubicación'), title: t('Volver a mi ubicación'),
-  }, icon('target'));
+  // Back onto the van, after the map was moved by hand or the whole way was asked for.
+  const locate = h('button.ent-nav__locate', { type: 'button', hidden: true, title: t('Volver a mi ubicación') },
+    icon('navigate'), h('span', t('Centrar')));
+  // …and, while the map is on the van, the way to the stop in hand, whole.
+  const whole = h('button.ent-nav__whole', {
+    type: 'button', hidden: true, 'aria-label': t('Ver el camino hasta la parada'), title: t('Ver el camino hasta la parada'),
+  }, icon('route'));
   // Streets, or the view from above — there only when the kitchen has a key for it.
   const layers = h('button.ent-nav__layers', { type: 'button', hidden: true });
   const panel = h('div.ent-nav__panel');
-  const root = h('div.ent-nav', h('div.ent-nav__mapwrap', mapHost, layers, gpsPill, locate), panel);
+  const root = h('div.ent-nav', h('div.ent-nav__mapwrap', mapHost, layers, gpsPill, locate, whole), panel);
 
   frame({
     title: t('Entregar'),
@@ -128,7 +147,20 @@ export function viewDeliver({ lineId }) {
   // While this screen is open, messages come up over the map, not over the button.
   document.body.classList.add('ent-mapping');
 
-  let following = true;       // the map keeps the van and the stop in view by itself
+  // Where the map looks: 'both' — the van and the stop in hand, framed · 'drive' — on
+  // the van, moving with it · 'free' — wherever a hand left it.
+  let view = 'both';
+  let held = false;           // 'both' because somebody asked to see the whole way: it stays until they centre again
+  let restAt = null;          // where the van stood when the map last turned to a stop: pulling away from there is driving
+  let pace = 0;               // metres a second, as well as the phone can tell
+  let paceFrom = null;        // the reading the pace is being measured from
+  let course = null;          // the way the van is going, degrees from north
+  let courseFrom = null;      // the reading that was last measured from
+  let movedAt = 0;            // when it was last seen moving
+  let slowSince = 0;          // since when it has been going slowly — 0 while it is not
+  let drawnAt = null;         // where the van was last drawn
+  let driveZoom = ZOOM_CLOSE;
+  let stillTimer = null;      // no reading for a while: the van is taken to be standing
   let picked = '';            // a stop chosen out of its order
   let fix = null;             // where the phone last said it was
   let gpsProblem = null;
@@ -151,12 +183,96 @@ export function viewDeliver({ lineId }) {
       const stop = now().mine.find((one) => one.key === key);
       if (stop) openStop(stop);
     },
-    onUserMove: () => { following = false; locate.hidden = false; },
-    // The panel changed height: what the map was showing is framed again.
-    onResize: () => { if (following && isReady()) { framedAt = null; reframe(true); } },
+    onUserMove: () => { map.release(); look('free'); },
+    // The panel changed height: what the map was showing is framed again. (On the van, the map sees to it itself.)
+    onResize: () => { if (view === 'both' && isReady()) { framedAt = null; reframe(true); } },
   });
-  locate.onclick = () => { following = true; locate.hidden = true; framedAt = null; reframe(true); };
+  locate.onclick = () => toVan();
+  whole.onclick = () => toStop(true);
   gpsPill.onclick = () => { if (gpsProblem) toastBad(gpsMessage(gpsProblem)); };
+
+  /* --- Where the map looks ----------------------------------------------------------- */
+
+  /**
+   * Says where the map is looking — to the two buttons, and to whoever styles
+   * or tests the screen. `asked`: the whole way was asked for by hand.
+   */
+  function look(next, asked = false) {
+    view = next;
+    held = next === 'both' && asked;
+    root.dataset.view = view;
+    // One way back at a time: onto the van when the map is not on it by its own doing…
+    locate.hidden = !(view === 'free' || (view === 'both' && held));
+    // …and to the whole way when it is.
+    whole.hidden = view !== 'drive';
+  }
+
+  /** The van and the stop in hand, framed. `asked`: by hand — it stays until the map is centred again. */
+  function toStop(asked = false) {
+    map.release();
+    look('both', asked);
+    restAt = fix;
+    framedAt = null;
+    reframe(true);
+  }
+
+  /** Onto the van, and with it from here on. Without a reading there is no van to go to. */
+  function toVan() {
+    if (!fix) { toStop(false); return; }
+    look('drive');
+    map.drive({ zoom: zoomNow(), heading: moving() ? course : null });
+  }
+
+  /**
+   * Whether the van is drawn as an arrow, with the map looking ahead of it:
+   * while it moves, and through a stop sign or a gate — it is still facing
+   * the way it was going. Not at the door it came for, where it is a dot
+   * again and the number of the stop under it can be read; and not once it
+   * has stood for a while.
+   */
+  const moving = () => typeof course === 'number'
+    && (pace >= 1 || (Date.now() - movedAt < 90000 && !panel.classList.contains('is-here')));
+
+  /**
+   * How close in the map follows: close in a yard and coming up to the door,
+   * a little further back at road speed. Every change is a new set of squares
+   * to fetch, so it does not change its mind at a stop sign: it comes in
+   * close again only near the stop, or once the van has been slow for a while.
+   */
+  function zoomNow(state = now()) {
+    const target = state.target;
+    const far = fix && target?.point ? straight(fix, target.point) : Infinity;
+    if (driveZoom === ZOOM_CLOSE) {
+      if (pace >= 12 && far > 500) driveZoom = ZOOM_ROAD;
+    } else if (far <= 350 || (slowSince && Date.now() - slowSince >= 10000)) driveZoom = ZOOM_CLOSE;
+    return driveZoom;
+  }
+
+  /**
+   * The pace and the course, from the phone when it gives them and from the
+   * last readings when it does not (it only does while it is sure it moves).
+   */
+  function readMotion(next) {
+    if (!paceFrom) paceFrom = next;
+    if (typeof next.speed === 'number') {
+      pace = next.speed;
+      paceFrom = next;
+    } else if (next.at - paceFrom.at >= 700) {
+      pace = Math.min(45, straight(paceFrom, next) / ((next.at - paceFrom.at) / 1000));
+      paceFrom = next;
+    }
+    if (pace >= 1) movedAt = next.at;
+    if (pace > 5) slowSince = 0; else if (!slowSince) slowSince = next.at;
+    if (!courseFrom) courseFrom = next;
+    if (typeof next.heading === 'number' && pace >= 1.5) {
+      course = next.heading;
+      courseFrom = next;
+    } else if (straight(courseFrom, next) >= Math.max(10, Math.min(next.acc, 40))) {
+      course = bearing(courseFrom, next);
+      courseFrom = next;
+    }
+  }
+  look('both');
 
   /* --- Which picture is under the map ---------------------------------------------- */
 
@@ -354,10 +470,11 @@ export function viewDeliver({ lineId }) {
     if (stop.point) arrivedAt(stop.key, stop.point, here);
     try { navigator.vibrate?.(60); } catch { /* a phone that does not buzz */ }
 
-    // On to the next one: the stop in hand is whatever comes first now.
+    // On to the next one: the stop in hand is whatever comes first now, and the map turns to it.
     picked = '';
-    following = true;
-    locate.hidden = true;
+    map.release();
+    look('both');
+    restAt = fix;
     framedAt = null;
     lastDone = { key: stop.key, title: stopTitle(stop) };
     clearTimeout(undoTimer);
@@ -388,8 +505,9 @@ export function viewDeliver({ lineId }) {
 
   function goTo(stop) {
     picked = stop.key;
-    following = true;
-    locate.hidden = true;
+    map.release();
+    look('both');
+    restAt = fix;
     framedAt = null;
     paint();
   }
@@ -752,26 +870,36 @@ export function viewDeliver({ lineId }) {
     ]);
   }
 
-  /** Keeps the van and the stop in hand on the screen, without the map twitching at every reading. */
+  /**
+   * Keeps the van and the stop in hand on the screen, without the map
+   * twitching at every reading — while that is what the map is showing. On
+   * the van it is map.js that keeps it there; left by a hand, nobody moves it.
+   */
   function reframe(force = false) {
-    if (!following) return;
+    if (view === 'free') return;
     const state = now();
     const target = state.target;
+    const key = target?.key || '';
+    // Another stop in hand — handed over from another phone, or taken back:
+    // the map turns to it, as it does when this phone confirms one.
+    if (key !== framedFor && view === 'drive') { map.release(); look('both'); restAt = fix; }
+    if (view !== 'both') return;
     const moved = fix && framedAt ? straight(fix, framedAt) : Infinity;
     const far = fix && target?.point ? straight(fix, target.point) : 0;
-    const key = target?.key || '';
     if (!force && key === framedFor && moved < Math.max(20, far * 0.07)) return;
     framedFor = key;
     framedAt = fix;
 
-    if (fix && target?.point) map.show([fix, target.point]);
+    // Clear of the buttons over the map's corners: the picture's at the top, «Centrar» at the foot.
+    const room = { head: layers.hidden ? 0 : 30, foot: locate.hidden ? 0 : 44 };
+    if (fix && target?.point) map.show([fix, target.point], room);
     else if (target?.point) {
       // No GPS: the stop, and where the van is coming from.
       const road = drive(state);
       const at = road.chain.findIndex((place, i) => i > 0 && place.key === target.key);
-      map.show([at > 0 ? road.chain[at - 1].point : null, target.point]);
+      map.show([at > 0 ? road.chain[at - 1].point : null, target.point], room);
     } else if (fix) map.show([fix]);
-    else map.show(state.mine.map((stop) => stop.point).concat(kitchenPoint()));
+    else map.show(state.mine.map((stop) => stop.point).concat(kitchenPoint()), room);
   }
 
   /** "850 m · 2 min", "Llegaste" — written into the panel without redrawing it. */
@@ -803,12 +931,37 @@ export function viewDeliver({ lineId }) {
 
   function onFix(next) {
     const first = !fix;
+    // The van slides to where it now is over about the time the phone took to say so.
+    const since = fix ? next.at - fix.at : 0;
     fix = next;
     if (gpsProblem) { gpsProblem = null; gpsPill.hidden = true; }
-    map.drawVan(fix);
-    if (!isReady()) return;
+    readMotion(next);
+    const state = isReady() ? now() : null;
+    // How far it is, and whether this is the door — known before the van is
+    // drawn, because at the door it is a dot and not an arrow.
+    if (state) patchDistance(state);
+    // A phone that is standing still never says the same place twice: it
+    // wanders a few metres round where it is. A van that is not moving is
+    // drawn where it was, until a reading puts it clearly somewhere else.
+    if (!(drawnAt && pace < 1 && straight(drawnAt, fix) < Math.max(4, Math.min(fix.acc, 25)))) drawnAt = fix;
+    map.drawVan({ ...fix, lat: drawnAt.lat, lng: drawnAt.lng, heading: moving() ? course : null },
+      { glide: first ? 0 : Math.max(250, Math.min(since, 1500)) });
+    if (!restAt) restAt = fix;
+    // Some phones say nothing more once they stop moving. A van nobody has
+    // heard from for a few seconds is taken to be standing — for how it is
+    // drawn. Not for how close the map is: silence on the open road is a
+    // phone that lost the sky for a moment, not a van in a yard.
+    clearTimeout(stillTimer);
+    stillTimer = setTimeout(() => {
+      if (!alive || !fix || pace === 0) return;
+      pace = 0;
+      paceFrom = null;
+      drawnAt = fix;
+      map.drawVan({ ...fix, heading: moving() ? course : null }, { glide: 400 });
+      if (view === 'drive') map.drive({ zoom: driveZoom, heading: moving() ? course : null });
+    }, 4000);
+    if (!state) return;
 
-    const state = now();
     const kitchen = kitchenPoint();
     // The trail of the way the van is coming; at the kitchen, a road ends and the next begins.
     trail.add(fix);
@@ -819,9 +972,13 @@ export function viewDeliver({ lineId }) {
     if (!started && !state.day?.startedAt && me.courier && state.todo.length
       && isPoint(kitchen) && fix.acc <= 60 && straight(fix, kitchen) > LEFT_KITCHEN) begin();
 
-    patchDistance(state);
     // The dotted line follows the van; the roads themselves do not change with it.
     if (first || !roadTo(state.target, drive(state))?.on) drawMap(state);
+
+    // Being driven — at a driving pace, or well away from where it stood: the map goes onto the van.
+    if (view === 'both' && !held && ((fix.acc <= 60 && pace >= DRIVING)
+      || (fix.acc <= 40 && straight(fix, restAt) >= PULLED_AWAY))) look('drive');
+    if (view === 'drive') map.drive({ zoom: zoomNow(state), heading: moving() ? course : null });
     reframe(first);
   }
 
@@ -831,7 +988,14 @@ export function viewDeliver({ lineId }) {
     gpsProblem = error;
     gpsPill.textContent = error?.code === 1 ? t('Sin permiso de ubicación') : t('Sin GPS');
     gpsPill.hidden = false;
-    if (error?.code === 1) { fix = null; map.drawVan(null); if (isReady()) patchDistance(); }
+    if (error?.code === 1) {
+      fix = null;
+      drawnAt = null;
+      map.drawVan(null);
+      // No van to stay on: back to the stop in hand.
+      if (view === 'drive') toStop(false);
+      if (isReady()) patchDistance();
+    }
   }
 
   /* --- Putting it together ---------------------------------------------------------------------- */
@@ -871,6 +1035,7 @@ export function viewDeliver({ lineId }) {
     clearTimeout(undoTimer);
     clearTimeout(restTimer);
     clearTimeout(swapTimer);
+    clearTimeout(stillTimer);
     clearTimeout(roadsTimer);
     paint.cancel();
     for (const stop of stops) { try { stop(); } catch { /* one teardown must not block the rest */ } }
