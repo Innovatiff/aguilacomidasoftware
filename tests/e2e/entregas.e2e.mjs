@@ -361,7 +361,7 @@ await phone.page.getByRole('button', { name: 'Entregar', exact: true }).click();
 check('Entregar opens on a map, with the first stop of the route under it and what to carry to its door',
   await until(async () => /siguiente parada \| 1 de 4 \|.*Mucci Farms \| Casa 1 \| 1 \| bolsa \| 2 \| personas \| 3 \| comidas/i.test(await panelText())),
   await panelText());
-check('the map is there', await phone.page.locator('.ent-nav__map.leaflet-container').count() === 1);
+check('the map is there', await phone.page.locator('.ent-nav__map .leaflet-container').count() === 1);
 same('one pin a stop of today — the next one marked — and the kitchen; the houses with no order today are not on it',
   [await phone.page.locator('.ent-mark--next').innerText(), await phone.page.locator('.ent-mark--todo').count(),
     await phone.page.locator('.ent-mark--home').count(), await phone.page.locator('.ent-mark').count()], ['1', 3, 1, 5]);

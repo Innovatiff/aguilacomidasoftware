@@ -14,7 +14,7 @@
 import { formatDayShort } from './lib/dates.js';
 import { t } from './lib/i18n.js';
 
-export const VERSION = { n: 92, day: '2026-12-11', what: t('El mapa de Entregar sigue a la camioneta mientras maneja, con botón «Centrar»; y el crédito de Esri ahora es una etiqueta chica') };
+export const VERSION = { n: 93, day: '2026-12-11', what: t('El mapa de Entregar gira con la camioneta, como el de un coche: mira hacia donde va, con los nombres de las calles siempre derechos') };
 
 /** "Versión 75" — for the corners with room for a word and a number. */
 export const versionShort = () => t('Versión {n}', { n: VERSION.n });

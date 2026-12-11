@@ -30,6 +30,8 @@ const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
 const listed = (name) => [...new RegExp(`const ${name} = \\[([\\s\\S]*?)\\n\\];`).exec(sw)[1].matchAll(/'([^']+)'/g)].map((found) => found[1]);
 const VERSION = /const VERSION = '([^']+)'/.exec(sw)[1];
 const MAP_CACHE = /const MAP_CACHE = '([^']+)'/.exec(sw)[1];
+const STREETS_CACHE = /const STREETS_CACHE = '([^']+)'/.exec(sw)[1];
+const MONTH = 30 * 24 * 60 * 60 * 1000;
 const SHELL = [...new Set([...listed('SHELL'), ...listed('ENTREGAS')])];
 
 /* --- A kitchen with a route already armed and today already counted ----------------- */
@@ -122,6 +124,9 @@ same('every file the worker is told to keep was kept — the map and the Firebas
 check('that is the map\'s own program and its stylesheet too',
   kept.includes(`${site.origin}/js/vendor/leaflet/leaflet-src.esm.js`) && kept.includes(`${site.origin}/js/vendor/leaflet/leaflet.css`)
   && kept.includes(`${site.origin}/js/entregas/map.js`));
+check('and the map that turns, which is loaded only when it is used: its library, the half that runs as a worker, its stylesheet',
+  ['maplibre-gl.js', 'maplibre-gl-worker.js', 'maplibre-gl.css'].every((name) => kept.includes(`${site.origin}/js/vendor/maplibre/${name}`))
+  && kept.includes(`${site.origin}/js/entregas/map-gl.js`) && kept.includes(`${site.origin}/js/entregas/map-classic.js`));
 
 /* ================================================================================== */
 section('The squares of the map are kept as they are seen');
@@ -244,6 +249,147 @@ same('no address but the map\'s and this machine\'s was asked for, by the page o
 await phone.close();
 
 /* ================================================================================== */
+section('The map that turns: its streets are kept as they are seen');
+
+// A morning like the first one: nothing delivered yet.
+await seed({ [`deliveryDays/${DAY}_l1`]: docs[`deliveryDays/${DAY}_l1`] });
+
+const HOST = 'https://tiles.openfreemap.org';
+/** What the worker keeps of that map's street service: `[{ url, kept, type }]`. */
+const streetsKept = (app) => app.page.evaluate(async (which) => {
+  const cache = await caches.open(which);
+  const keys = await cache.keys();
+  return Promise.all(keys.map(async (request) => {
+    const hit = await cache.match(request);
+    return { url: request.url, kept: Number(hit.headers.get('x-kept')) || 0, type: hit.headers.get('content-type') || '' };
+  }));
+}, STREETS_CACHE);
+const ageStreet = (app, url, ms) => app.page.evaluate(async ([which, address, when]) => {
+  const cache = await caches.open(which);
+  const hit = await cache.match(address);
+  await cache.put(address, new Response(await hit.blob(), {
+    status: 200, headers: { 'content-type': hit.headers.get('content-type'), 'x-kept': String(when) },
+  }));
+}, [STREETS_CACHE, url, Date.now() - ms]);
+/** A square's place on the map, from its address — theirs, or the one it is kept under. */
+const place = (url) => /\/(\d+\/\d+\/\d+)\.pbf$/.exec(url)?.[1] || '';
+const engineOf = (app) => until(() => app.page.evaluate(() => {
+  const name = document.querySelector('.ent-nav__map')?.dataset.engine;
+  return name && name !== 'wait' ? name : null;
+}), { ms: 15000 });
+/** Asks for an address of theirs from the page, as the map does: what came back, or that nothing did. */
+const fetched = (app, url) => app.page.evaluate(async (address) => {
+  try {
+    const answer = await fetch(address);
+    return { ok: answer.ok, type: answer.headers.get('content-type') || '', size: (await answer.arrayBuffer()).byteLength };
+  } catch (error) { return { ok: false, failed: String(error?.name || error) }; }
+}, url);
+
+const turning = await open(site, { path: '/entregas#activar=K7M2-X9QD', gps: { ...WHERE.kitchen, acc: 6 }, worker: true, vector: true });
+check('a phone that can draw it, with the worker running', await until(() => turning.says('¿Quién entrega?'), { ms: 20000 }) && await controlled(turning));
+await typePin(turning, '4821');
+check('Entregar opens on the map that turns', await toTheMap(turning) && await engineOf(turning) === 'gl', await turning.text());
+check('its squares are asked for through the worker', await until(() => turning.ofm.filter((one) => one.kind === 'square').length >= 2, { ms: 10000 }));
+await sleep(1500);     // the last of them being written down
+let street = await streetsKept(turning);
+const keptSquares = () => street.filter((one) => place(one.url));
+check('how the map is drawn and where its squares are were kept',
+  street.some((one) => one.url === `${HOST}/styles/liberty`) && street.some((one) => one.url === `${HOST}/planet`), JSON.stringify(street.map((one) => one.url)));
+check('and each square seen, with the moment it was kept, as the kind of thing it is',
+  keptSquares().length >= 2 && keptSquares().every((one) => Math.abs(Date.now() - one.kept) < 120000 && one.type === 'application/vnd.mapbox-vector-tile'),
+  JSON.stringify(keptSquares().slice(0, 2)));
+check('a square is kept under its place on the map, not under the folder of the day it came from',
+  keptSquares().every((one) => one.url === `${HOST}/planet/-/${place(one.url)}.pbf`), JSON.stringify(keptSquares().map((one) => one.url).slice(0, 3)));
+const askedPlaces = () => new Set(turning.ofm.filter((one) => one.kind === 'square').map((one) => place(one.url)));
+check('nothing is kept that the screen did not ask for: no map is fetched ahead',
+  keptSquares().every((one) => askedPlaces().has(place(one.url))));
+check('their servers are told which site is asking, through the worker',
+  turning.ofm.every((one) => one.referer === `${site.origin}/`), JSON.stringify([...new Set(turning.ofm.map((one) => one.referer))]));
+same('the stores on the phone: the app, and this map\'s streets', await cacheNames(turning), [STREETS_CACHE, VERSION].sort());
+same('nothing of this map is in the other map\'s store, nor the other way round',
+  street.filter((one) => !one.url.startsWith(HOST)).length, 0);
+
+// Opened again: from the phone.
+let streetAsked = turning.ofm.length;
+let havePlaces = new Set(keptSquares().map((one) => place(one.url)));
+await turning.page.reload();
+check('reopened, Entregar is the map that turns again', await toTheMap(turning) && await engineOf(turning) === 'gl', await turning.text());
+await sleep(1500);
+same('and no square the phone already had was asked for again',
+  turning.ofm.slice(streetAsked).filter((one) => one.kind === 'square' && havePlaces.has(place(one.url))).map((one) => one.url), []);
+check('where the squares are is asked each time: a folder from last month may be gone',
+  turning.ofm.slice(streetAsked).some((one) => one.kind === 'planet'));
+
+// Their map of the world is made anew, and its squares move to a new folder.
+turning.streets.folder = '20261129_001001_pt';
+streetAsked = turning.ofm.length;
+await turning.page.reload();
+check('after their weekly move to a new folder, Entregar is the map that turns', await toTheMap(turning) && await engineOf(turning) === 'gl');
+await sleep(1500);
+check('the phone heard of the new folder', await until(async () => (await turning.page.evaluate(async (which) => {
+  const hit = await (await caches.open(which)).match('https://tiles.openfreemap.org/planet');
+  return hit ? JSON.stringify(await hit.json()) : '';
+}, STREETS_CACHE)).includes('20261129_001001_pt')));
+same('and still asks for no square it has: a square kept is shown, whichever folder is asked for',
+  turning.ofm.slice(streetAsked).filter((one) => one.kind === 'square' && havePlaces.has(place(one.url))).map((one) => one.url), []);
+
+// A month on, a square is asked for again.
+street = await streetsKept(turning);
+const staleSquare = keptSquares()[0];
+await ageStreet(turning, staleSquare.url, MONTH + 3600000);
+streetAsked = turning.ofm.length;
+await turning.page.reload();
+await toTheMap(turning);
+check('a square kept more than a month ago is asked for again when there is signal, from the folder of today',
+  await until(() => turning.ofm.slice(streetAsked).some((one) => one.kind === 'square' && place(one.url) === place(staleSquare.url)
+    && one.folder === '20261129_001001_pt'), { ms: 10000 }), JSON.stringify(turning.ofm.slice(streetAsked).map((one) => one.url)));
+check('and kept anew', await until(async () => Math.abs(Date.now() - (await streetsKept(turning)).find((one) => one.url === staleSquare.url).kept) < 120000));
+
+// On a farm road.
+street = await streetsKept(turning);
+havePlaces = new Set(keptSquares().map((one) => place(one.url)));
+const oldSquare = keptSquares().find((one) => one.url !== staleSquare.url);
+await ageStreet(turning, oldSquare.url, MONTH + 3600000);
+await turning.page.getByRole('button', { name: 'Volver' }).click();
+await until(() => turning.says('paradas hoy'));
+const cleanBefore = turning.errors.length;
+await turning.signal(false);
+let reopenedDark = true;
+try { await turning.page.reload({ timeout: 20000 }); } catch { reopenedDark = false; }
+check('with no signal at all the app opens', reopenedDark && await until(() => turning.says('paradas hoy'), { ms: 20000 }), reopenedDark ? await turning.text() : 'the page did not load');
+await turning.page.getByRole('button', { name: 'Entregar', exact: true }).click();
+check('and Entregar is still the map that turns: its library, how it is drawn and where its squares are all came from the phone',
+  await until(async () => /siguiente parada \| 1 de 3/i.test(await panelText(turning)), { ms: 15000 }) && await engineOf(turning) === 'gl',
+  `${await turning.text()} :: ${JSON.stringify(turning.errors.slice(cleanBefore))}`);
+same('the pins and the van are on it', [await turning.page.locator('.ent-mark--next').count(), await turning.page.locator('.ent-mark--todo').count(),
+  await until(async () => await turning.page.locator('.ent-van').count())], [1, 2, 1]);
+const folderNow = '20261129_001001_pt';
+const darkSquare = await fetched(turning, `${HOST}/planet/${folderNow}/${place(keptSquares().find((one) => one.url !== oldSquare.url).url)}.pbf`);
+check('a square the phone kept is given to the map with no signal', darkSquare.ok && darkSquare.size > 50 && darkSquare.type === 'application/vnd.mapbox-vector-tile',
+  JSON.stringify(darkSquare));
+const darkOld = await fetched(turning, `${HOST}/planet/${folderNow}/${place(oldSquare.url)}.pbf`);
+check('one that was due to be asked for again too: old streets are better than none', darkOld.ok && darkOld.size > 50, JSON.stringify(darkOld));
+const darkNever = await fetched(turning, `${HOST}/planet/${folderNow}/3/1/1.pbf`);
+check('one nobody ever looked at is simply not there', darkNever.ok === false, JSON.stringify(darkNever));
+const darkStyle = await fetched(turning, `${HOST}/styles/liberty`);
+const darkPlanet = await fetched(turning, `${HOST}/planet`);
+check('how the map is drawn and where its squares are, too', darkStyle.ok && darkStyle.size > 500 && darkPlanet.ok && darkPlanet.size > 100,
+  JSON.stringify([darkStyle, darkPlanet]));
+await turning.moveTo(WHERE['fA:a1'].lat, WHERE['fA:a1'].lng, 6);
+await until(async () => /llegaste/i.test(await panelText(turning)));
+await turning.page.locator('.ent-go').click();
+check('a stop is confirmed on it with no signal, and the screen moves on',
+  await until(async () => /1 de 3 entregadas.*siguiente parada \| 2 de 3/i.test(await panelText(turning))), await panelText(turning));
+await turning.signal(true);
+check('and reaches the office when the signal is back',
+  await until(async () => (await read(`deliveryDays/${DAY}_l1`))?.done?.['fA:a1']?.by === 'Juan Reparte', { ms: 30000 }));
+same('nothing went wrong on the phone, signal or not', realErrors(turning).slice(0, 3), []);
+check('and before the signal was lost the console was clean', turning.errors.slice(0, cleanBefore).length === 0, JSON.stringify(turning.errors.slice(0, cleanBefore)));
+same('no address but the two maps\' and this machine\'s was asked for', turning.blocked.map((url) => new URL(url).hostname)
+  .filter((host) => !/^fonts\.(googleapis|gstatic)\.com$/.test(host)), []);
+await turning.close();
+
+/* ================================================================================== */
 section('Today\'s version takes over from yesterday\'s');
 
 // A morning like the first one: nothing delivered yet.
@@ -258,11 +404,15 @@ await until(() => used.says('¿Quién entrega?'), { ms: 20000 });
 await controlled(used);
 same('the phone starts with yesterday\'s store', await cacheNames(used), [BEFORE]);
 check('(the two versions are not the same one)', BEFORE !== VERSION);
-// …and a square of map somebody kept, to see that an update leaves it alone.
-await used.page.evaluate(async (which) => {
+// …and a square of each map somebody kept, to see that an update leaves them alone.
+await used.page.evaluate(async ([which, streetsStore]) => {
   const cache = await caches.open(which);
   await cache.put('https://tile.openstreetmap.org/14/4433/6062.png', new Response('x', { headers: { 'content-type': 'image/png', 'x-kept': String(Date.now()) } }));
-}, MAP_CACHE);
+  const other = await caches.open(streetsStore);
+  await other.put('https://tiles.openfreemap.org/planet/-/14/4433/6062.pbf', new Response('x', {
+    headers: { 'content-type': 'application/vnd.mapbox-vector-tile', 'x-kept': String(Date.now()) },
+  }));
+}, [MAP_CACHE, STREETS_CACHE]);
 
 // The new version is published; the phone is opened again.
 site.swap('/sw.js', null);
@@ -280,10 +430,11 @@ await used.page.reload();
 await until(() => used.says('¿Quién entrega?'), { ms: 20000 });
 same('opened again, yesterday\'s store is gone for good and the map\'s squares are where they were',
   await until(async () => { const names = await cacheNames(used); return names.includes(BEFORE) ? null : names; }, { ms: 15000 })
-    || await cacheNames(used), [MAP_CACHE, VERSION].sort());
+    || await cacheNames(used), [MAP_CACHE, STREETS_CACHE, VERSION].sort());
 const keptNew = await keptIn(used, VERSION);
 same('with every file of the new version kept', SHELL.map(address).filter((url) => !keptNew.includes(url)), []);
 same('the square of map is still there', (await squares(used)).map((one) => one.url), ['https://tile.openstreetmap.org/14/4433/6062.png']);
+same('and so is the one of the map that turns', await keptIn(used, STREETS_CACHE), ['https://tiles.openfreemap.org/planet/-/14/4433/6062.pbf']);
 await typePin(used, '4821');
 check('and the map opens on it', await toTheMap(used) && !!(await allDrawn(used)), `${await used.text()} :: ${JSON.stringify(used.errors)}`);
 if (process.env.SHOTS) await used.page.screenshot({ path: `${process.env.SHOTS}/worker-updated.png` });

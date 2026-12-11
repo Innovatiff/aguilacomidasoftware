@@ -23,10 +23,12 @@ function closure(entry) {
     if (local.has(file)) return;
     local.add(file);
     const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
-    const spec = /(?:^|\n)\s*(?:import|export)\s[^'"`;]*?from\s*['"]([^'"]+)['"]|(?:^|\n)\s*import\s*['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g;
+    // What it imports — at the top, or later when it needs it — and what it names by address
+    // to load another way: a stylesheet put on the page, the half of a library that runs as a worker.
+    const spec = /(?:^|\n)\s*(?:import|export)\s[^'"`;]*?from\s*['"]([^'"]+)['"]|(?:^|\n)\s*import\s*['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)|new URL\(\s*['"]([^'"]+)['"]\s*,\s*import\.meta\.url\s*\)/g;
     let hit;
     while ((hit = spec.exec(src))) {
-      const target = hit[1] || hit[2] || hit[3];
+      const target = hit[1] || hit[2] || hit[3] || hit[4];
       if (/^https?:/.test(target)) outside.add(target);
       else if (target.startsWith('.')) walk(path.posix.normalize(path.posix.join(path.posix.dirname(file), target)));
     }

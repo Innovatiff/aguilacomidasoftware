@@ -38,6 +38,13 @@
  * shows the way to the one after. A hand on the map leaves it where the hand
  * put it, and «Centrar» puts it back on the van.
  *
+ * **Which way is up.** On a phone that can draw it (map.js decides), the map
+ * on the van faces the way the van is going and leans back, the road ahead
+ * filling the screen; framed, it is north up and seen from above. The compass
+ * says where north is, and pressed it keeps north up while driving too — for
+ * whoever reads a map better that way — until it is pressed again. On any
+ * other phone north is always up and there is no compass to press.
+ *
  * With no signal it still works: the roads already learned are on the phone,
  * the squares of map already seen are kept (sw.js), and a stop marked stays
  * on the phone until it can go up.
@@ -133,8 +140,12 @@ export function viewDeliver({ lineId }) {
   }, icon('route'));
   // Streets, or the view from above — there only when the kitchen has a key for it.
   const layers = h('button.ent-nav__layers', { type: 'button', hidden: true });
+  // Where north is, on the map that turns — and, pressed, north up or facing the way the van goes.
+  const needle = h('span.ent-nav__needle', { 'aria-hidden': 'true' });
+  needle.innerHTML = '<svg viewBox="0 0 24 24"><path class="ent-nav__n" d="M12 2.5 16.4 12H7.6z"/><path class="ent-nav__s" d="M12 21.5 7.6 12h8.8z"/></svg>';
+  const north = h('button.ent-nav__north', { type: 'button', hidden: true }, needle);
   const panel = h('div.ent-nav__panel');
-  const root = h('div.ent-nav', h('div.ent-nav__mapwrap', mapHost, layers, gpsPill, locate, whole), panel);
+  const root = h('div.ent-nav', h('div.ent-nav__mapwrap', mapHost, layers, north, gpsPill, locate, whole), panel);
 
   frame({
     title: t('Entregar'),
@@ -150,6 +161,8 @@ export function viewDeliver({ lineId }) {
   // Where the map looks: 'both' — the van and the stop in hand, framed · 'drive' — on
   // the van, moving with it · 'free' — wherever a hand left it.
   let view = 'both';
+  let engine = 'wait';        // which map is on the screen (map.js): only 'gl' turns
+  let turned = false;         // it is facing somewhere other than north, or leaning
   let held = false;           // 'both' because somebody asked to see the whole way: it stays until they centre again
   let restAt = null;          // where the van stood when the map last turned to a stop: pulling away from there is driving
   let pace = 0;               // metres a second, as well as the phone can tell
@@ -179,6 +192,8 @@ export function viewDeliver({ lineId }) {
 
   const map = createMap(mapHost, {
     center: kitchenPoint(),
+    // The office's switch: the map with north up, on every phone (panel → Entregas → Mapa).
+    classic: live.maps.classic,
     onPick: (key) => {
       const stop = now().mine.find((one) => one.key === key);
       if (stop) openStop(stop);
@@ -186,9 +201,23 @@ export function viewDeliver({ lineId }) {
     onUserMove: () => { map.release(); look('free'); },
     // The panel changed height: what the map was showing is framed again. (On the van, the map sees to it itself.)
     onResize: () => { if (view === 'both' && isReady()) { framedAt = null; reframe(true); } },
+    onEngine: (kind) => { engine = kind; root.dataset.engine = kind; showNorth(); },
+    onTurn: ({ bearing, pitch }) => {
+      turned = Math.abs(bearing) > 1 || pitch > 1;
+      needle.style.transform = `rotate(${(-bearing).toFixed(1)}deg)`;
+      showNorth();
+    },
   });
   locate.onclick = () => toVan();
   whole.onclick = () => toStop(true);
+  north.onclick = () => {
+    // On the van: north up from here on, or back to facing the way it goes. Anywhere else: straight again, where it is.
+    if (view === 'drive') {
+      setChoice('mapTurn', turns() ? 'north' : 'course');
+      map.drive(onVan());
+    } else map.north();
+    showNorth();
+  };
   gpsPill.onclick = () => { if (gpsProblem) toastBad(gpsMessage(gpsProblem)); };
 
   /* --- Where the map looks ----------------------------------------------------------- */
@@ -205,7 +234,39 @@ export function viewDeliver({ lineId }) {
     locate.hidden = !(view === 'free' || (view === 'both' && held));
     // …and to the whole way when it is.
     whole.hidden = view !== 'drive';
+    showNorth();
   }
+
+  /** This phone's choice for the map on the van: facing the way it goes (true), or north up. */
+  const turns = () => choice('mapTurn', 'course') !== 'north';
+
+  /**
+   * The compass: on the map that turns, and only where it has something to
+   * say or to do — on the van, and wherever a hand left the map facing some
+   * other way. Framed, the map is north up by itself.
+   */
+  let northSaid = '';
+  function showNorth() {
+    const there = engine === 'gl' && (view === 'drive' || (view === 'free' && turned));
+    const fixed = !turns();
+    const saying = `${there}|${fixed}|${view === 'drive'}`;
+    if (saying === northSaid) return;
+    northSaid = saying;
+    north.hidden = !there;
+    north.classList.toggle('is-fixed', fixed);
+    const words = view === 'drive' && fixed ? t('Girar el mapa con la camioneta') : t('Poner el norte arriba');
+    north.setAttribute('aria-label', words);
+    north.title = words;
+  }
+
+  /** How the map follows the van, as it stands now. */
+  const onVan = (zoom = zoomNow()) => ({
+    zoom,
+    heading: moving() ? course : null,
+    // Standing, the map that turns keeps facing the way the van was going.
+    facing: course,
+    turn: turns(),
+  });
 
   /** The van and the stop in hand, framed. `asked`: by hand — it stays until the map is centred again. */
   function toStop(asked = false) {
@@ -220,7 +281,7 @@ export function viewDeliver({ lineId }) {
   function toVan() {
     if (!fix) { toStop(false); return; }
     look('drive');
-    map.drive({ zoom: zoomNow(), heading: moving() ? course : null });
+    map.drive(onVan());
   }
 
   /**
@@ -958,7 +1019,7 @@ export function viewDeliver({ lineId }) {
       paceFrom = null;
       drawnAt = fix;
       map.drawVan({ ...fix, heading: moving() ? course : null }, { glide: 400 });
-      if (view === 'drive') map.drive({ zoom: driveZoom, heading: moving() ? course : null });
+      if (view === 'drive') map.drive(onVan(driveZoom));
     }, 4000);
     if (!state) return;
 
@@ -978,7 +1039,7 @@ export function viewDeliver({ lineId }) {
     // Being driven — at a driving pace, or well away from where it stood: the map goes onto the van.
     if (view === 'both' && !held && ((fix.acc <= 60 && pace >= DRIVING)
       || (fix.acc <= 40 && straight(fix, restAt) >= PULLED_AWAY))) look('drive');
-    if (view === 'drive') map.drive({ zoom: zoomNow(state), heading: moving() ? course : null });
+    if (view === 'drive') map.drive(onVan(zoomNow(state)));
     reframe(first);
   }
 
@@ -1008,6 +1069,8 @@ export function viewDeliver({ lineId }) {
     const state = now();
     // A stop chosen out of order that is no longer waiting: back to the route.
     if (picked && !state.todo.some((stop) => stop.key === picked)) picked = '';
+    // The office switched the map that turns off while this one was open: the other takes its place now.
+    if (live.maps.classic) map.prefer('classic');
     syncBase();
     drawPanel(state);
     drawMap(state);

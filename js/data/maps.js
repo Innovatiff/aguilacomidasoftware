@@ -29,9 +29,9 @@ export * from './map-provider.js';
 const keyRef = () => doc(db, 'routes', 'maps');
 
 /**
- * The key, live: `onData({ key, expires, credit })` now and whenever the
- * office changes it. A database that will not say (rules not published, no
- * such document) is simply "no key".
+ * The key, live: `onData({ key, expires, credit, classic })` now and whenever
+ * the office changes it. A database that will not say (rules not published,
+ * no such document) is simply "no key".
  */
 export function watchMapKey(onData, onError) {
   return onSnapshot(keyRef(), (snap) => {
@@ -43,8 +43,9 @@ export function watchMapKey(onData, onError) {
 }
 
 /**
- * Saves the key. Written whole, not merged: a key and the day it runs out
- * belong together.
+ * Saves the key. All three of its fields at once, always: a key and the day
+ * it runs out belong together. (Merged into the document only so that the
+ * other thing kept there — which map the phones use, below — stays as it is.)
  *
  * @param {object} what   `{ key, expires, credit }`
  * @param {object} [author] `{ name }`
@@ -56,7 +57,7 @@ export function saveMapKey({ key, expires = '', credit = '' }, author) {
     credit: String(credit || '').slice(0, 300),
     updatedAt: serverTimestamp(),
     updatedByName: author?.name || '',
-  });
+  }, { merge: true });
 }
 
 /** Takes the key away: from the next moment no phone asks the provider for anything. */
@@ -64,5 +65,22 @@ export function removeMapKey(author) {
   // Written over, not deleted: nothing in `routes` is ever deleted (firestore.rules).
   return setDoc(keyRef(), {
     esriKey: '', expires: '', credit: '', updatedAt: serverTimestamp(), updatedByName: author?.name || '',
-  });
+  }, { merge: true });
+}
+
+/**
+ * Which map the delivery phones use: the one that turns with the van
+ * (`true`, and what they do when nobody has said anything), or the one with
+ * north always up. The office's switch for all of them at once, for the day
+ * the first gives trouble: a phone hears of it within seconds, and changes
+ * map where it stands.
+ *
+ * Kept in the same document as the key — it is the one place about the map
+ * that the office writes and every phone reads — and it has nothing to do
+ * with the key: there with one or without.
+ */
+export function saveMapTurning(turning, author) {
+  return setDoc(keyRef(), {
+    classicMap: !turning, updatedAt: serverTimestamp(), updatedByName: author?.name || '',
+  }, { merge: true });
 }

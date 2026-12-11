@@ -51,7 +51,7 @@ import { phoneLogin, showPhoneCode } from '../lib/pin.js';
 import { qrMatrix } from '../lib/qr.js';
 import { routePlan, kmWords, driveWords } from '../ui/route-plan.js';
 import {
-  watchMapKey, saveMapKey, removeMapKey, checkMapKey, daysLeft, forgetRoads,
+  watchMapKey, saveMapKey, removeMapKey, saveMapTurning, checkMapKey, daysLeft, forgetRoads,
 } from '../data/maps.js';
 import { looksLikeKey, tidyKey } from '../lib/esri.js';
 import { formatTime, formatDayShort, formatDayLong, dayOf, today } from '../lib/dates.js';
@@ -139,7 +139,7 @@ function liveDelivery(paint) {
     // them at all: its rules can be a version behind the app.
     notes: {}, notesRefused: false,
     // The kitchen's key with the map provider, if it has one.
-    maps: { key: '', expires: '', credit: '' },
+    maps: { key: '', expires: '', credit: '', classic: false },
     refused: false, failure: null,
   };
   const perLine = new Map();
@@ -311,7 +311,8 @@ export function renderDelivery() {
 
       h('div.stack.stack-3',
         sectionLabel(t('Mapa: satélite y caminos')),
-        mapCard()),
+        mapCard(),
+        turnCard()),
 
       h('div.stack.stack-3',
         sectionLabel(t('Repartidores · {n}', { n: couriers().length }), h('button.btn.btn--soft.btn--sm', {
@@ -544,6 +545,35 @@ export function renderDelivery() {
             } catch (error) { toastBad(errorText(error)); }
           },
         }))));
+  }
+
+  /* --- Which map the phones use ------------------------------------------------------- */
+
+  /**
+   * The office's switch for the map of «Entregar»: the one that turns with
+   * the van, on every phone that can draw it, or the one with north up on
+   * all of them. On unless somebody turned it off; a phone hears of a change
+   * within seconds and changes map where it stands.
+   */
+  function turnCard() {
+    const turning = !live.maps.classic;
+    return card(h('div.stack.stack-3',
+      switchRow(t('Mapa que gira con la camioneta'), {
+        checked: turning,
+        hint: t('En Entregar, el mapa mira hacia donde va la camioneta, como el de un coche, con los nombres de las calles siempre derechos. Lo usan los teléfonos que pueden con él; los demás siguen con el mapa de siempre.'),
+        onChange: async (on) => {
+          try {
+            await written(saveMapTurning(on, author()));
+            toastOk(on
+              ? t('Listo: los teléfonos vuelven a usar el mapa que gira.')
+              : t('Listo: todos los teléfonos usan el mapa de siempre, con el norte arriba.'));
+          } catch (error) { toastBad(errorText(error)); }
+          paint();
+        },
+      }),
+      turning ? null : alert(t('Apagado: todos los teléfonos usan el mapa de siempre, con el norte arriba. Los que tengan Entregar abierto cambian en ese momento.'), 'warn'),
+      h('p.t-xs.c-faint', { style: { lineHeight: '1.5' } },
+        t('Las calles de ese mapa vienen de OpenFreeMap: gratis, sin cuenta y sin clave. Sólo se le piden los cuadros de mapa que se ven en la pantalla; no se le envían nombres, clientes ni pedidos. Si un día no responde, o un teléfono no puede con ese mapa, el teléfono usa solo el de siempre. Si da problemas en varios, apágalo aquí.'))));
   }
 
   /* --- Today ---------------------------------------------------------------------- */

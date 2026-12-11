@@ -19,7 +19,7 @@ distinto de cero si alguna regla no se comporta como debe.
 
 ## Qué cubren
 
-277 comprobaciones, cada una escrita como «esto debe permitirse» o «esto debe
+280 comprobaciones, cada una escrita como «esto debe permitirse» o «esto debe
 negarse»:
 
 - **Anónimos** no leen nada.

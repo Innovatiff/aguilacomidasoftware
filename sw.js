@@ -12,7 +12,7 @@
  * Bump VERSION when the shell list changes; `activate` drops every older cache.
  */
 
-const VERSION = 'aguila-panel-v8';
+const VERSION = 'aguila-panel-v9';
 
 /*
  * Everything the delivery app is made of, kept from the first time the phone
@@ -37,6 +37,10 @@ const ENTREGAS = [
   './js/entregas/gps.js',
   './js/entregas/local.js',
   './js/entregas/main.js',
+  './js/entregas/map-classic.js',
+  './js/entregas/map-gl.js',
+  './js/entregas/map-parts.js',
+  './js/entregas/map-style.js',
   './js/entregas/map.js',
   './js/entregas/session.js',
   './js/entregas/share.js',
@@ -75,6 +79,9 @@ const ENTREGAS = [
   './js/ui/route-plan.js',
   './js/ui/sortable.js',
   './js/vendor/leaflet/leaflet-src.esm.js',
+  './js/vendor/maplibre/maplibre-gl-worker.js',
+  './js/vendor/maplibre/maplibre-gl.css',
+  './js/vendor/maplibre/maplibre-gl.js',
   './js/version.js',
   'https://www.gstatic.com/firebasejs/12.17.1/firebase-app.js',
   'https://www.gstatic.com/firebasejs/12.17.1/firebase-auth.js',
@@ -134,9 +141,10 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      // The squares of the map are kept across versions: the roads did not
-      // change because the app did.
-      .then((keys) => Promise.all(keys.filter((key) => key !== VERSION && key !== MAP_CACHE).map((key) => caches.delete(key))))
+      // The squares of the map — of both maps — are kept across versions: the
+      // roads did not change because the app did.
+      .then((keys) => Promise.all(keys.filter((key) => key !== VERSION && key !== MAP_CACHE && key !== STREETS_CACHE)
+        .map((key) => caches.delete(key))))
       .then(() => self.clients.claim()),
   );
 });
@@ -200,7 +208,7 @@ async function mapTile(request) {
       headers: { 'content-type': response.headers.get('content-type') || 'image/png', 'x-kept': String(Date.now()) },
     })).then(() => {
       mapPuts += 1;
-      if (mapPuts % 60 === 0) trimMap(cache);
+      if (mapPuts % 60 === 0) trim(cache, MAP_MOST);
     }).catch(() => { /* a full phone keeps what it has */ });
     return response;
   } catch (error) {
@@ -209,11 +217,107 @@ async function mapTile(request) {
   }
 }
 
-async function trimMap(cache) {
+async function trim(cache, most) {
   const keys = await cache.keys();
-  if (keys.length <= MAP_MOST) return;
+  if (keys.length <= most) return;
   // In the order they were kept: the oldest first.
-  await Promise.all(keys.slice(0, keys.length - MAP_MOST + 200).map((key) => cache.delete(key)));
+  await Promise.all(keys.slice(0, keys.length - most + 200).map((key) => cache.delete(key)));
+}
+
+/* --- The streets of the map that turns ---------------------------------------
+ *
+ * On a phone that can draw it, the delivery map is drawn on the phone itself
+ * from the *shapes* of the streets (js/entregas/map-gl.js), and those come
+ * from OpenFreeMap: a description of how their map is drawn, a note saying
+ * where its squares are today, the squares, the letters the names are written
+ * with and a page of little signs. All of it is kept here as it is seen, for
+ * the same reason as the other map's squares — the van drives the same roads
+ * every morning, and part of them has no signal.
+ *
+ * As with those, only what a driver's own screen asked for is kept; nothing
+ * is fetched ahead. Their conditions (openfreemap.org/tos) forbid collecting
+ * their data by program and allow exactly this: what was shown, shown again.
+ * Their own answers say a square may be kept for years; here it is a month.
+ *
+ * A square is kept under its place on the map and not under its address:
+ * their squares live in a folder named after the day their map of the world
+ * was made, and a new one every week or so would otherwise make every square
+ * on the phone a stranger. Within the month, the one on the phone is the one
+ * shown, whichever folder was asked for.
+ *
+ *   - how the map is drawn: the last description seen, at once — and today's
+ *     fetched behind it, for next time. It hardly ever changes, and waiting
+ *     on it would hold up every opening of the map;
+ *   - where the squares are: asked each time, for a moment — a note from last
+ *     month may name a folder that is gone — and the last answer when none
+ *     comes;
+ *   - squares, letters, signs: from the phone while they are fresh; asked
+ *     for again after a month, with signal; and the old one when there is none.
+ */
+
+const STREETS_HOST = 'tiles.openfreemap.org';
+const STREETS_CACHE = 'aguila-streets-v1';
+const STREETS_MOST = 1500;                          // a van's whole territory is a few hundred squares
+const STREETS_FRESH = 30 * 24 * 60 * 60 * 1000;
+const NOTE_WAIT = 3000;
+let streetPuts = 0;
+
+/** The name a thing of theirs is kept under: for a square, its place on the map, whatever folder it came from. */
+const streetsKey = (url) => {
+  const square = /^\/planet\/[^/]+\/(\d+\/\d+\/\d+\.pbf)$/.exec(url.pathname);
+  return square ? `${url.origin}/planet/-/${square[1]}` : url.origin + url.pathname;
+};
+
+async function streets(event, url) {
+  const { request } = event;
+  let cache = null;
+  let hit = null;
+  const key = streetsKey(url);
+  try {
+    cache = await caches.open(STREETS_CACHE);
+    hit = await cache.match(key);
+  } catch {
+    // A phone that will not keep anything still gets its map: asked for, as if this worker were not here.
+    return fetch(request);
+  }
+
+  /** Asks them, and keeps a good answer with the day it was kept on; the answer itself is handed back as it came. */
+  const ask = async () => {
+    const response = await fetch(request);
+    if (response.ok) {
+      const kept = response.clone().blob().then((body) => cache.put(key, new Response(body, {
+        status: 200,
+        headers: { 'content-type': response.headers.get('content-type') || 'application/octet-stream', 'x-kept': String(Date.now()) },
+      }))).then(() => {
+        streetPuts += 1;
+        return streetPuts % 50 === 0 ? trim(cache, STREETS_MOST) : null;
+      }).catch(() => { /* a full phone keeps what it has */ });
+      // The worker stays up until it is written down — when it is still allowed to ask for that.
+      try { event.waitUntil(kept); } catch { /* the page already has its answer; it is written all the same */ }
+    }
+    return response;
+  };
+
+  if (hit && url.pathname.startsWith('/styles/')) {
+    event.waitUntil(ask().catch(() => { /* no signal: the one on the phone will do next time too */ }));
+    return hit;
+  }
+  if (hit && url.pathname === '/planet') {
+    const fresh = ask().then((response) => (response.ok ? response : hit));
+    // An answer that comes after the page was given the old one is still kept, for next time.
+    event.waitUntil(fresh.catch(() => null));
+    const late = new Promise((resolve) => { setTimeout(() => resolve(hit), NOTE_WAIT); });
+    // Whichever comes first; should asking fail, the one on the phone.
+    return Promise.race([fresh, late]).catch(() => hit);
+  }
+  if (hit && Date.now() - keptAt(hit) < STREETS_FRESH) return hit;
+  try {
+    const response = await ask();
+    return response.ok ? response : (hit || response);
+  } catch (error) {
+    if (hit) return hit;
+    throw error;
+  }
 }
 
 self.addEventListener('fetch', (event) => {
@@ -232,6 +336,11 @@ self.addEventListener('fetch', (event) => {
 
   if (url.hostname === MAP_HOST) {
     event.respondWith(mapTile(request));
+    return;
+  }
+
+  if (url.hostname === STREETS_HOST) {
+    event.respondWith(streets(event, url));
     return;
   }
 

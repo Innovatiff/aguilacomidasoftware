@@ -13,6 +13,7 @@
  * real one does exactly this is checked against it with a real key, not here.
  */
 
+import zlib from 'node:zlib';
 import { driveBetween } from './e2e/seeds.mjs';
 
 /** A key the pretend provider knows. Shaped like theirs: long, no spaces. */
@@ -147,4 +148,57 @@ export function fakeTile(z, y, x) {
     + `<path d="M0 90h256M150 0v256" stroke="#55664c" stroke-width="9"/><rect x="26" y="120" width="92" height="60" fill="#8b8f86"/>`
     + `<rect x="170" y="20" width="60" height="46" fill="#6d7a63"/><path d="M0 0h256v256" fill="none" stroke="#3a5636"/>`
     + `<text x="8" y="18" font-size="10" fill="#9db191" font-family="sans-serif">${z}/${y}/${x}</text></svg>`;
+}
+
+/* The same square as a real picture file. The map that turns hands its
+   squares to the graphics card, which takes photographs and not drawings. */
+
+const CRC = Array.from({ length: 256 }, (unused, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc = (bytes) => {
+  let c = 0xffffffff;
+  for (const byte of bytes) c = CRC[(c ^ byte) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+const part = (name, data) => {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(name, 4, 'latin1');
+  const tail = Buffer.alloc(4);
+  tail.writeUInt32BE(crc(Buffer.concat([head.subarray(4), data])), 0);
+  return Buffer.concat([head, data, tail]);
+};
+
+let png = null;
+
+/** A square of "satellite" as a PNG, 64 pixels a side: dark green, a road across and one down, a grey roof. */
+export function fakeTilePng() {
+  if (png) return png;
+  const side = 64;
+  const rows = [];
+  for (let y = 0; y < side; y += 1) {
+    const row = Buffer.alloc(1 + side * 3);
+    for (let x = 0; x < side; x += 1) {
+      const road = Math.abs(y - 22) <= 1 || Math.abs(x - 38) <= 1;
+      const roof = x >= 7 && x < 29 && y >= 30 && y < 45;
+      const edge = x === side - 1 || y === 0;
+      const [r, g, b] = road ? [0x55, 0x66, 0x4c] : roof ? [0x8b, 0x8f, 0x86] : edge ? [0x3a, 0x56, 0x36] : [0x2f, 0x4a, 0x2c];
+      row.writeUInt8(r, 1 + x * 3);
+      row.writeUInt8(g, 2 + x * 3);
+      row.writeUInt8(b, 3 + x * 3);
+    }
+    rows.push(row);
+  }
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(side, 0);
+  head.writeUInt32BE(side, 4);
+  head.set([8, 2, 0, 0, 0], 8);          // eight bits a colour, red-green-blue
+  png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    part('IHDR', head), part('IDAT', zlib.deflateSync(Buffer.concat(rows))), part('IEND', Buffer.alloc(0)),
+  ]);
+  return png;
 }

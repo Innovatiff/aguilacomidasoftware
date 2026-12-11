@@ -2591,6 +2591,18 @@ export const EN = {
   "Centrar": "Re-center",
   "Ver el camino hasta la parada": "Show the way to the stop",
   "El mapa de Entregar sigue a la camioneta mientras maneja, con botón «Centrar»; y el crédito de Esri ahora es una etiqueta chica": "The Entregar map now follows the van while it drives, with a “Re-center” button; and the Esri credit is now a small tag",
+  "Girar el mapa con la camioneta": "Turn the map with the van",
+  "Poner el norte arriba": "Put north up",
+  "Mapa que gira": "Map that turns",
+  "La oficina lo tiene apagado para todos los teléfonos.": "The office has it switched off for every phone.",
+  "En Entregar, el mapa mira hacia donde va la camioneta. Si en este teléfono va lento o falla, apágalo: vuelve el mapa de siempre, con el norte arriba.": "In Deliver, the map faces the way the van is going. If it is slow or fails on this phone, switch it off: the usual map comes back, with north up.",
+  "Mapa que gira con la camioneta": "Map that turns with the van",
+  "En Entregar, el mapa mira hacia donde va la camioneta, como el de un coche, con los nombres de las calles siempre derechos. Lo usan los teléfonos que pueden con él; los demás siguen con el mapa de siempre.": "In Deliver, the map faces the way the van is going, like the map in a car, with the street names always the right way up. Phones that can handle it use it; the rest keep the usual map.",
+  "Listo: los teléfonos vuelven a usar el mapa que gira.": "Done: the phones use the map that turns again.",
+  "Listo: todos los teléfonos usan el mapa de siempre, con el norte arriba.": "Done: every phone uses the usual map, with north up.",
+  "Apagado: todos los teléfonos usan el mapa de siempre, con el norte arriba. Los que tengan Entregar abierto cambian en ese momento.": "Off: every phone uses the usual map, with north up. Those with Deliver open change at that moment.",
+  "Las calles de ese mapa vienen de OpenFreeMap: gratis, sin cuenta y sin clave. Sólo se le piden los cuadros de mapa que se ven en la pantalla; no se le envían nombres, clientes ni pedidos. Si un día no responde, o un teléfono no puede con ese mapa, el teléfono usa solo el de siempre. Si da problemas en varios, apágalo aquí.": "The streets of that map come from OpenFreeMap: free, with no account and no key. It is only asked for the squares of map on the screen; no names, clients or orders are sent to it. If one day it does not answer, or a phone cannot handle that map, the phone uses the usual one by itself. If it gives trouble on several, switch it off here.",
+  "El mapa de Entregar gira con la camioneta, como el de un coche: mira hacia donde va, con los nombres de las calles siempre derechos": "The Deliver map turns with the van, like the map in a car: it faces the way the van is going, with the street names always the right way up",
 };
 
 /** Sentences the panel wrote to the database earlier, with their variable parts. */

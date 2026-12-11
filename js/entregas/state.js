@@ -37,7 +37,7 @@ export const live = {
   days: {},               // lineId → deliveryDays/{day}_{lineId} | null
   placeNotes: {},         // stop key → { text, at, by }: what the drivers wrote about it
   roadLegs: {},           // 'from>to' → { line, m, s }: the road between two places, as driven
-  maps: { key: '', expires: '', credit: '' },   // the kitchen's key with the map provider, if it has one
+  maps: { key: '', expires: '', credit: '', classic: false },   // the kitchen's key with the map provider, if it has one — and the office's switch for the map
   loaded: { farms: false, packing: false },
   /** What could not be read, by what it was: `{ farms, packing, base, route, day, notes }`. */
   errors: {},
@@ -107,7 +107,7 @@ export function startLive() {
     // The kitchen's key with the map provider: the satellite picture and the
     // road to a stop nobody has driven to yet. None, or a database that will
     // not say, is simply the map as it has always been.
-    watchMapKey((maps) => { live.maps = maps; emit(); }, () => { live.maps = { key: '', expires: '', credit: '' }; emit(); }),
+    watchMapKey((maps) => { live.maps = maps; emit(); }, () => { live.maps = { key: '', expires: '', credit: '', classic: false }; emit(); }),
   ];
   // The day turns over with the app open: a phone left on the dashboard
   // overnight must not deliver against yesterday.
@@ -145,7 +145,7 @@ export function stopLive() {
   clock = null;
   Object.assign(live, {
     farms: [], packing: null, base: null, routes: {}, days: {}, placeNotes: {}, roadLegs: {},
-    maps: { key: '', expires: '', credit: '' },
+    maps: { key: '', expires: '', credit: '', classic: false },
     loaded: { farms: false, packing: false }, errors: {},
   });
 }

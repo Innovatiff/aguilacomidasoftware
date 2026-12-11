@@ -17,6 +17,12 @@
  * (tests/esri-fake.mjs) that knows three keys — a good one, one it does not
  * know, and one made without the roads box ticked — and every question put to
  * it is written down for the script to read (`app.esri`).
+ *
+ * Nor the street service of the map that turns (OpenFreeMap): unless a script
+ * asks for it (`vector`), the pages here are phones told to use the map with
+ * north up — the one every other script was written against — and that
+ * service is never reached. With `vector`, a pretend one answers
+ * (tests/ofm-fake.mjs), and what was asked of it is in `app.ofm`.
  */
 
 import http from 'node:http';
@@ -24,7 +30,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { fakeSolve, fakeAbout, fakeTile, fakeTileRefusal } from '../esri-fake.mjs';
+import {
+  fakeSolve, fakeAbout, fakeTile, fakeTilePng, fakeTileRefusal,
+} from '../esri-fake.mjs';
+import {
+  OFM_HOST, PLANET, fakeStyle, fakePlanet, fakeSquare, fakeSpritePng, ofmKind,
+} from '../ofm-fake.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(HERE, '../..');
@@ -221,10 +232,15 @@ let browser = null;
  * @param {boolean}  [how.worker]  true: the service worker runs, as on a real phone. Off by default,
  *                                 so every other script sees the files as they are on disk, never a kept copy.
  * @param {string} [how.userAgent] what the browser says it is (an iPhone, to see what an iPhone is shown)
+ * @param {boolean|string} [how.vector]  true: the map that turns can be had — its street service answers.
+ *                                 'down': the phone would use it, and that service does not answer.
+ *                                 Off by default: the phone is one told to use the map with north up.
+ * @param {boolean}  [how.touch]   true: a screen that is touched, as a phone's is — fingers, not a mouse
+ * @param {Function[]} [how.init]  run in the page before anything of the app, at every load
  */
 export async function open(site, {
   path: where = '/entregas', viewport = { width: 390, height: 844 }, gps = { lat: 42.05, lng: -82.6, acc: 6 },
-  lang = 'es', offlineHosts = [], map = true, worker = false, userAgent = '',
+  lang = 'es', offlineHosts = [], map = true, worker = false, userAgent = '', vector = false, touch = false, init = [],
 } = {}) {
   browser = browser || await chromium.launch({
     // A second lock under the routing below: no name but this machine's is
@@ -238,6 +254,7 @@ export async function open(site, {
     locale: 'es-MX',
     timezoneId: 'America/Toronto',
     serviceWorkers: worker ? 'allow' : 'block',
+    ...(touch ? { hasTouch: true } : {}),
     ...(userAgent ? { userAgent } : {}),
     ...(gps ? { geolocation: { latitude: gps.lat, longitude: gps.lng, accuracy: gps.acc ?? 6 }, permissions: ['geolocation'] } : {}),
   });
@@ -249,6 +266,9 @@ export async function open(site, {
   // The pretend map provider: every question put to it, and two ways to make it misbehave.
   const esri = [];
   const provider = { down: false, lost: [] };
+  // The pretend street service of the map that turns: what was asked of it, and ways to make it misbehave.
+  const ofm = [];
+  const streets = { down: vector === 'down', squaresDown: false, squaresHang: false, folder: PLANET };
 
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
@@ -289,9 +309,12 @@ export async function open(site, {
         if (refused) {
           return route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(refused) });
         }
+        // A drawing for the map with north up, which shows it as it comes; a photograph for the
+        // one that turns, which hands its squares to the graphics card.
         return route.fulfill({
-          status: 200, contentType: 'image/svg+xml', headers: { 'access-control-allow-origin': '*', 'cache-control': 'max-age=86400' },
-          body: fakeTile(square[1], square[2], square[3]),
+          status: 200, contentType: vector ? 'image/png' : 'image/svg+xml',
+          headers: { 'access-control-allow-origin': '*', 'cache-control': 'max-age=86400' },
+          body: vector ? fakeTilePng() : fakeTile(square[1], square[2], square[3]),
         });
       }
       // Any other address of theirs is one this app has no business asking.
@@ -321,6 +344,28 @@ export async function open(site, {
           + `<path d="M0 0h256v256" fill="none" stroke="#dfe3da"/><text x="8" y="18" font-size="10" fill="#b9c0b2" font-family="sans-serif">${z}/${x}/${y}</text></svg>`,
       });
     }
+    if (url.hostname === OFM_HOST && vector) {
+      const what = ofmKind(url);
+      ofm.push({ ...what, url: url.href, referer: route.request().headers().referer || '' });
+      if (streets.down || (streets.squaresDown && what.kind === 'square')) return route.abort('failed');
+      // A square asked for and never answered, yes or no: left hanging for as long as the page lives.
+      if (streets.squaresHang && what.kind === 'square') return undefined;
+      const answer = (contentType, body, cache) => route.fulfill({
+        status: 200, contentType, body, headers: { 'access-control-allow-origin': '*', 'cache-control': cache },
+      });
+      if (what.kind === 'style') return answer('application/json', JSON.stringify(fakeStyle()), 'max-age=86400, public');
+      if (what.kind === 'planet') return answer('application/json', JSON.stringify(fakePlanet(streets.folder)), 'max-age=3600, public');
+      if (what.kind === 'square') return answer('application/vnd.mapbox-vector-tile', fakeSquare(), 'max-age=315360000, public');
+      // The letters of a name: none, and the map is drawn without the name.
+      if (what.kind === 'letters') return answer('application/x-protobuf', Buffer.alloc(0), 'max-age=315360000, public');
+      if (what.kind === 'signs') {
+        return url.pathname.endsWith('.json')
+          ? answer('application/json', '{}', 'max-age=86400, public')
+          : answer('image/png', fakeSpritePng(), 'max-age=86400, public');
+      }
+      // Any other address of theirs is one this app has no business asking.
+      return route.abort('blockedbyclient');
+    }
     // Fonts, and anything else that is not this machine: not needed, not reached.
     blocked.push(url.href);
     return route.abort('blockedbyclient');
@@ -337,10 +382,15 @@ export async function open(site, {
     errors.push(`console: ${text}`);
   });
   await page.addInitScript((choice) => { try { localStorage.setItem('aguila.lang', choice); } catch { /* fine */ } }, lang);
+  for (const script of init) await page.addInitScript(script);
+  // A phone told to use the map with north up (the app's own menu), unless the script is about the other one.
+  if (!vector) {
+    await page.addInitScript(() => { try { localStorage.setItem('aguila.entregas.choice.mapEngine', '"classic"'); } catch { /* fine */ } });
+  }
   await page.goto(site.origin + where);
 
   return {
-    page, context, errors, blocked, asked, tiles, esri, provider,
+    page, context, errors, blocked, asked, tiles, esri, provider, ofm, streets,
     /** The words on the screen, one line. */
     text: async (selector = '#app') => (await page.locator(selector).innerText()).replace(/\s*\n\s*/g, ' | '),
     /** Whether the screen says this, whatever the stylesheet did to its capitals. */

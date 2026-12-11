@@ -1570,7 +1570,8 @@ igual. Un cuadro que no llega —en un camino que nadie había visto tan de
 cerca sus servidores lo dibujan en el momento, y mientras tanto contestan
 «no encontrado»— se vuelve a pedir solo a los pocos segundos y una vez más
 después; no se insiste más que eso (versión 89). El programa del mapa (Leaflet) está dentro del repositorio
-(`js/vendor/leaflet`), no se carga de otro sitio.
+(`js/vendor/leaflet`), no se carga de otro sitio. (Desde la versión 93 este es «el mapa de antes»: el que usan
+los teléfonos que no pueden con el que gira, y el que entra solo cuando aquel falta.)
 
 No hay vista de satélite ni indicaciones giro a giro propias: las dos piden
 una cuenta con un proveedor de mapas, y esa decisión es de la cocina. (La
@@ -1819,6 +1820,106 @@ Probado con un recorrido simulado a paso de camioneta —una lectura por
 segundo, como las da un teléfono— midiendo cuadro por cuadro: la camioneta se
 mantiene en su lugar de la pantalla con medio píxel de diferencia y el mapa
 avanza sin saltos. En un iPhone de verdad falta verlo.
+
+### Versión 93: el mapa gira con la camioneta, como el de un coche
+
+**Manejando, el mapa de *Entregar* mira hacia donde va la camioneta.**
+
+- **Sobre la camioneta**, el mapa gira con ella y se inclina hacia atrás: la
+  camioneta queda abajo en la pantalla, apuntando hacia arriba, y el camino
+  que viene llena el resto. Los nombres de las calles siguen derechos, vaya
+  hacia donde vaya.
+- **Parada** —un alto, un portón— el mapa se queda mirando hacia donde venía;
+  no regresa al norte ni da vueltas con las dudas del GPS.
+- **Enmarcado** —al abrir, al confirmar una parada, al pedir el camino
+  completo— sigue siendo norte arriba y visto desde arriba: la camioneta y la
+  parada juntas, como siempre.
+- **La brújula** (botón redondo, arriba a la derecha): la aguja roja dice
+  dónde queda el norte. Tocándola mientras se maneja, el mapa se queda con el
+  **norte arriba** y plano —para quien lee mejor un mapa así—, y el botón
+  queda marcado en azul; tocándola otra vez vuelve a girar. El teléfono se
+  acuerda de cuál se escogió. Fuera de la camioneta (después de mover el mapa
+  con la mano) la brújula sólo lo endereza.
+- **Con dos dedos** se acerca, se aleja y se gira a mano; «Centrar» lo regresa
+  a la camioneta, igual que antes.
+- **El satélite ahora trae los nombres de las calles** encima de la foto.
+- «Ver la ruta» y «Armar la ruta» no cambian.
+
+**Cómo está hecho.** Hasta la versión 92 las calles eran *imágenes* con los
+nombres pintados: girado, la mitad quedarían de cabeza. Ahora, en los
+teléfonos que pueden, el mapa recibe las **formas** de las calles y las
+dibuja el propio teléfono (MapLibre GL JS 6.22.0, licencia BSD, guardado en
+`js/vendor/maplibre`: no se carga de otro sitio). Las formas vienen de
+**OpenFreeMap** (openfreemap.org): las mismas calles de OpenStreetMap,
+gratis, **sin cuenta, sin clave y sin tarjeta**. Sólo se le piden los cuadros
+de mapa que están en la pantalla, las letras para escribir los nombres y los
+letreritos; no se le envían nombres, clientes, paradas ni pedidos. El crédito
+de OpenStreetMap sigue a la vista y el de OpenFreeMap y OpenMapTiles se abre
+desde la ⓘ de la esquina.
+
+**El mapa de antes sigue ahí, y entra solo cuando hace falta.** Nadie tiene
+que escoger nada (`js/entregas/map.js`):
+
+- Un teléfono que **no puede** dibujar así (en general, anteriores a 2021; un
+  iPhone con iOS 14 o menos) usa el mapa de antes y ni siquiera descarga el
+  programa nuevo.
+- Si el programa, la descripción del mapa o las calles **no llegan** —sin
+  señal el primer día, OpenFreeMap caído— en unos segundos (5 como mucho)
+  aparece el mapa de antes, con todo lo que ya estaba dibujado: paradas,
+  caminos y camioneta. OpenFreeMap es un servicio gratuito que no promete
+  nada («as-is»); por eso la app nunca depende de él.
+- Si el mapa nuevo arranca pero, habiendo señal, **no dibuja ni una calle en
+  15 segundos** (sus cuadros se rechazan, o se piden y nunca contestan, o el
+  teléfono no logra leerlos), también entra el de antes.
+- Si el mapa nuevo **tumba la página dos veces seguidas** en un teléfono
+  (poca memoria), ese teléfono deja de intentarlo hasta la siguiente versión
+  de la app, o tres días.
+- **Se puede apagar.** En un teléfono: menú *Este teléfono* → «Mapa que
+  gira». En todos a la vez, desde la oficina: panel → *Entregas* → *Mapa* →
+  «Mapa que gira con la camioneta»; los teléfonos se enteran en segundos y
+  cambian de mapa ahí mismo, aunque vayan manejando. No hay reglas nuevas que
+  publicar: el interruptor se guarda en `routes/maps` (`classicMap`), que la
+  oficina ya podía escribir y los teléfonos ya podían leer.
+
+**Sin señal.** El teléfono guarda lo que ya vio de este mapa igual que
+guardaba los cuadros del otro (`sw.js`, almacén `aguila-streets-v1`): el
+programa (con el resto de la app, desde la primera vez), la descripción del
+mapa, dónde están sus cuadros, los cuadros, las letras y los letreritos.
+
+- Sólo se guarda lo que la pantalla pidió; **no se descarga mapa por
+  adelantado**. Las condiciones de OpenFreeMap prohíben recolectar sus datos
+  con un programa y permiten justo esto: volver a mostrar lo que ya se vio.
+- Un cuadro se guarda **un mes** (sus propias respuestas permiten años) y se
+  guarda por su lugar en el mapa, no por su dirección: ellos cambian de
+  carpeta cada vez que rehacen el mapa del mundo, y así el teléfono no vuelve
+  a descargar lo que ya tiene.
+- Un cuadro de formas sirve para todos los acercamientos de cerca (los de
+  imágenes eran uno distinto por cada nivel), y pesa poco: entre 6 y 37 KB en
+  la zona medida. La ruta de una libreta son unas decenas.
+- **Los primeros días**: donde no haya señal y todavía no se haya pasado con
+  el mapa nuevo, se ven los caminos de la entrega, las paradas y la camioneta
+  sobre un fondo liso (o con las calles en grueso), como pasaba con el otro
+  mapa sobre gris. Con pasar una vez con señal, queda guardado.
+
+**Lo que cuesta.** El programa pesa 1.1 MB más 0.5 MB (viaja comprimido, a
+menos de la mitad) y se descarga una vez por versión, junto con la app. El
+mapa sólo se vuelve a dibujar cuando se movería un píxel del teléfono: con la
+camioneta parada no trabaja. En teléfonos de pantalla muy fina dibuja a doble
+resolución, no a triple, y los edificios van planos: todo para que un
+teléfono viejo pueda con él y no gaste batería de más.
+
+**Las piezas.** `js/entregas/map.js` decide cuál mapa; `map-gl.js` es el que
+gira; `map-classic.js` el de antes (el mismo código de la versión 92);
+`map-parts.js` lo que comparten —cómo se ve una parada, la camioneta, los
+colores de los caminos, el crédito—; `map-style.js` pide la descripción del
+mapa de OpenFreeMap y le hace tres ajustes (edificios planos, nombres de las
+calles un poco más grandes, y los caminos de la entrega encima de las calles
+y debajo de los nombres).
+
+Probado con un recorrido simulado sobre las calles de verdad de Leamington, y
+con `tests/e2e/gira.e2e.mjs`. **En un teléfono de verdad falta verlo**: en
+particular qué tan fluido va en teléfonos viejos. Para eso están los dos
+interruptores.
 
 ### Español · English
 
@@ -2333,7 +2434,7 @@ npm install      # sólo la primera vez
 npm test
 ```
 
-277 pruebas cubren lo que cada quien puede y no puede hacer: que un cliente no
+280 pruebas cubren lo que cada quien puede y no puede hacer: que un cliente no
 alcance a otro —ni siquiera al de su misma ubicación—, que no pueda tocar sus
 facturas, la lista de precios ni las condiciones de su rancho, que nadie se
 agregue solo a `staff` ni reapunte su correo, que un recibo no se pueda editar
@@ -2344,9 +2445,10 @@ un teléfono de entregas no lea ni escriba nada de la oficina. Ver
 ### Las otras pruebas
 
 ```sh
-node --test tests/unit/*.test.mjs        # la aritmética de las rutas, el camino aprendido, el proveedor de mapas, el PIN, la lista del service worker
+node --test tests/unit/*.test.mjs        # la aritmética de las rutas, el camino aprendido, el proveedor de mapas, el PIN, la lista del service worker, la descripción del mapa que gira
 tests/e2e/run.sh entregas.e2e.mjs        # la app de entregas, de punta a punta
 tests/e2e/run.sh mapas.e2e.mjs           # la clave de Esri: satélite, caminos y mejor orden por carretera
+tests/e2e/run.sh gira.e2e.mjs            # el mapa que gira: cuándo se usa, hacia dónde mira, y cuándo entra el de antes
 tests/e2e/run.sh panel.e2e.mjs           # Entregas desde el panel
 tests/e2e/run.sh oldrules.e2e.mjs        # con las reglas anteriores todavía publicadas
 tests/e2e/run.sh english.e2e.mjs         # lo mismo en inglés: nada se queda en español
@@ -2363,14 +2465,37 @@ es el de verdad: sus direcciones las contesta uno simulado
 (`tests/esri-fake.mjs`) que conoce una clave buena, una que no reconoce y una
 creada sin el permiso de rutas, y que apunta cada pregunta que recibe.
 
+Tampoco el servicio de calles del mapa que gira. En todas las pruebas menos
+las que tratan de él, los teléfonos son teléfonos a los que se les dijo que
+usaran el mapa de antes (el interruptor del menú): así siguen probando ese
+mapa, que es el que entra cuando el otro falta. En `gira.e2e.mjs` y en parte
+de `worker.e2e.mjs` contesta un OpenFreeMap simulado (`tests/ofm-fake.mjs`),
+con cuadros de verdad —dos calles que se cruzan, una con nombre— para que el
+programa del mapa haga aquí todo lo que hace allá.
+
+**Una rareza del emulador, para quien escriba pruebas nuevas.** Si la oficina
+*crea* un documento que un teléfono está escuchando (uno que todavía no
+existía, como `routes/maps` la primera vez que se guarda una clave) en el
+mismo instante en que ese teléfono escribe algo suyo, el emulador de
+Firestore puede entregarle al teléfono los dos cambios en desorden; la
+biblioteca de Firebase da entonces por «atrasado» el documento nuevo y lo
+descarta (en su registro: *Ignoring outdated watch update*), y el teléfono no
+lo ve hasta que vuelve a cambiar. Pasa una de cada varios cientos de veces,
+con cualquiera de los dos mapas, y sólo aquí: la base de datos de verdad
+entrega los cambios en orden. Por eso `gira.e2e.mjs` espera a que la parada
+recién confirmada haya llegado a la oficina antes de que la oficina guarde la
+clave; una prueba nueva que haga escribir a los dos lados a la vez debe hacer
+lo mismo.
+
 Todas corren con el service worker apagado —así ven los archivos como están
 en el disco, nunca una copia guardada— menos `worker.e2e.mjs`, que trata
 justo de él: abre la app de entregas como un teléfono de verdad, comprueba
-que la primera vez se guarda completa (el mapa incluido), que los cuadros
-del mapa ya vistos salen del teléfono y no se vuelven a pedir, que **sin
-señal** la app abre, dibuja el mapa de esa ruta y confirma una parada que
-llega a la oficina cuando vuelve la señal, y que la versión nueva releva a la
-anterior sin dejar nada de ella.
+que la primera vez se guarda completa (los dos mapas incluidos), que los
+cuadros del mapa ya vistos salen del teléfono y no se vuelven a pedir —los de
+imágenes y los de formas, estos aunque OpenFreeMap los cambie de carpeta—,
+que **sin señal** la app abre, dibuja el mapa de esa ruta y confirma una
+parada que llega a la oficina cuando vuelve la señal, y que la versión nueva
+releva a la anterior sin dejar nada de ella ni tocar lo guardado de los mapas.
 
 ---
 

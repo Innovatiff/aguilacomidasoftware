@@ -32,21 +32,23 @@ import { today } from '../lib/dates.js';
 /* --- The key in hand ------------------------------------------------------------------ */
 
 /** What the office saved, as this device last heard it. */
-let setup = { key: '', expires: '', credit: '' };
+let setup = { key: '', expires: '', credit: '', classic: false };
 
 const readSetup = (data) => ({
   key: tidyKey(data?.esriKey),
   expires: /^\d{4}-\d{2}-\d{2}$/.test(String(data?.expires || '')) ? String(data.expires) : '',
   credit: String(data?.credit || '').slice(0, 300),
+  // Not about the provider: the office's switch for the delivery map itself (js/data/maps.js, `saveMapTurning`).
+  classic: data?.classicMap === true,
 });
 
 /** The key in hand, or ''. */
 export const mapKey = () => setup.key;
 
-/** `{ key, expires, credit }` as last heard. */
+/** `{ key, expires, credit, classic }` as last heard. */
 export const mapSetup = () => setup;
 
-/** Told what the database holds (`routes/maps`, or null): `{ esriKey, expires, credit }`. */
+/** Told what the database holds (`routes/maps`, or null): `{ esriKey, expires, credit, classicMap }`. */
 export function useMapSetup(data) {
   setup = readSetup(data);
   return setup;

@@ -604,6 +604,14 @@ await check('a phone cannot change the key', updateDoc(doc(phone, 'routes/maps')
 await check('a phone cannot wipe the key by writing a route over it',
   setDoc(doc(phone, 'routes/maps'), { lineId: 'maps', order: [], updatedAt: new Date(), updatedByName: 'Juan' }), false);
 await check('a phone cannot list the routes, the key among them', getDocs(collection(phone, 'routes')), false);
+// The same document holds the office's switch for the map the phones use (the
+// one that turns with the van, or the one with north up). No rule of its own:
+// it is the office's to write and the phones' to read, as the key is.
+await check('the office switches the map the phones use, leaving the key as it is',
+  setDoc(doc(admin, 'routes/maps'), { classicMap: true, updatedAt: new Date(), updatedByName: 'Alan' }, { merge: true }), true);
+await check('a phone cannot switch it back', updateDoc(doc(phone, 'routes/maps'), { classicMap: false }), false);
+await check('nor by merging its own word into it',
+  setDoc(doc(phone, 'routes/maps'), { classicMap: false }, { merge: true }), false);
 await check('the office takes the key away by writing over it', setDoc(doc(admin, 'routes/maps'), { ...MAPKEY, esriKey: '' }), true);
 await check('…because nothing in routes is deleted, the key\'s document included', deleteDoc(doc(admin, 'routes/maps')), false);
 await check('a client cannot read the map provider\'s key', getDoc(doc(rafa, 'routes/maps')), false);
