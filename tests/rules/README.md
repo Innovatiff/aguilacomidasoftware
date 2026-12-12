@@ -19,7 +19,7 @@ distinto de cero si alguna regla no se comporta como debe.
 
 ## Qué cubren
 
-280 comprobaciones, cada una escrita como «esto debe permitirse» o «esto debe
+397 comprobaciones, cada una escrita como «esto debe permitirse» o «esto debe
 negarse»:
 
 - **Anónimos** no leen nada.
@@ -64,6 +64,23 @@ negarse»:
   lugar, ni vaciarla escribiendo una ruta encima, ni encontrarla listando las
   rutas. Un cliente, una cuenta cualquiera, un anónimo y un teléfono dado de
   baja no la leen. No se borra: se quita escribiéndole encima.
+- **Una caja** (`cajaAccounts`) hace el trabajo del mostrador: lee farmas,
+  clientes, cuentas, recibos, precios y lo programado; da de alta y cambia
+  clientes y farmas, agrega y corrige cuentas, cobra —también en una sola
+  transacción: la cuenta, el recibo y la persona— y deja cambios en el
+  Programador. **Cada recibo que escribe lleva su propia caja**: sin caja, o
+  con la de otra, se niega. Abre su turno, escribe en él mientras está
+  abierto y lo cierra; no lo reabre, no lo reescribe, no lo pasa a otra caja,
+  y no lee ni toca los turnos de otra. No lee el equipo, ni los usuarios de
+  la cocina, ni las cajas con sus PIN —tampoco su propio registro: sólo su
+  llave—, ni la llave de otra caja, ni mensajes, movimientos, el acceso de
+  los clientes, empaque o entregas; no cambia precios ni ajustes; no borra
+  clientes, farmas, recibos ni lo programado; no se agrega al equipo ni
+  cambia de caja. La oficina registra cajas, publica sus llaves, dice qué
+  computadora es cuál, lee y cierra turnos —y tampoco los borra—. Un
+  cliente, un teléfono de entregas, una cuenta cualquiera y un anónimo no
+  alcanzan nada de esto, ni escriben un recibo nombrando una caja. Cortar una
+  computadora es un borrado, y es inmediato.
 
 ## Notas
 

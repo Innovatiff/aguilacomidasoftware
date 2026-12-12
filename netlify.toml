@@ -33,6 +33,12 @@
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
 
+# A caja's entry point, same reasoning.
+[[headers]]
+  for = "/caja.html"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
 # The service worker must never be stale: it is what decides how everything
 # else is cached, so a pinned copy would keep serving an old app forever.
 [[headers]]
@@ -62,6 +68,11 @@
 
 [[headers]]
   for = "/entregas.webmanifest"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/caja.webmanifest"
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
 
@@ -124,6 +135,20 @@
 [[redirects]]
   from = "/entregas/"
   to = "/entregas.html"
+  status = 200
+
+# Caja: the store's tills, at the address the manager opens on each one.
+# Named for the same reason as the two above — left to the rule underneath it
+# would be answered with the panel, which is the one place a caja must never
+# be sent.
+[[redirects]]
+  from = "/caja"
+  to = "/caja.html"
+  status = 200
+
+[[redirects]]
+  from = "/caja/"
+  to = "/caja.html"
   status = 200
 
 [[redirects]]

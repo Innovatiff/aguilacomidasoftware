@@ -33,6 +33,7 @@ import { me, setMe } from './session.js';
 import { knownRole, rememberRole, seated, sit, stand, forgetSession } from './local.js';
 import { retryWaiting } from './sync.js';
 import { cleanPhoneCode } from '../lib/pin.js';
+import { isCajaEmail } from '../lib/caja.js';
 import { viewActivate, viewNoAccess } from './views/activate.js';
 import { viewPin } from './views/pin.js';
 import { viewHome } from './views/home.js';
@@ -186,6 +187,12 @@ onAuthStateChanged(auth, (user) => {
     return;
   }
   const email = (user.email || '').trim().toLowerCase();
+  // One of the store's cajas, on its own computer: this is not its app, and
+  // the way out of here («Cerrar sesión») would close the caja. Sent home.
+  if (isCajaEmail(email)) {
+    location.replace('./caja.html');
+    return;
+  }
   const known = knownRole(email);
   setMe({ user, email, mode: known?.mode || null, name: known?.name || user.displayName || email });
   // What this phone was the last time it had signal, at once; the database's

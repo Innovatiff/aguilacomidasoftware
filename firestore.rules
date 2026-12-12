@@ -17,6 +17,9 @@ rules_version = '2';
  *   deliveryAccounts/{email} — a phone that runs Entregas, and nothing else.
  *                           Written when the office activates a phone in
  *                           Entregas → Teléfonos.
+ *   cajaAccounts/{email}  — a computer that is one of the store's cajas, and
+ *                           nothing else. Written when the manager signs in on
+ *                           that computer and says which caja it is.
  *
  * So onboarding anybody is the same act: type their email into the panel. No
  * Firestore documents to hand-write, no access codes to read over the phone,
@@ -28,6 +31,16 @@ rules_version = '2';
  * no report, no team list. That wall is here, in the database, and not only
  * in which buttons the app shows: a phone lost on a farm road, or taken apart
  * by somebody curious, holds a key that opens the route and nothing more.
+ *
+ * **A caja is not staff either.** It does the counter's work — find somebody,
+ * take their money, change what they eat — so it reads and writes what that
+ * work needs: the farms, the people, their bills, the receipts, the changes
+ * left for another day. It cannot read the team, anybody's PIN, a client's
+ * messages, the kitchen's or the delivery's records; it cannot change a price
+ * or any other setting; it cannot delete a person, a farm or a receipt; and a
+ * receipt it writes carries its own caja's name, which it cannot fake. The
+ * office's screens are not on its page at all — and if they were, this file
+ * is what they would run into.
  *
  * Why not simply "has an Auth account"? Because this project's API key is
  * public — it ships in the browser — and Firebase's account-creation endpoint
@@ -76,6 +89,24 @@ service cloud.firestore {
     function isDelivery() {
       return myEmail() != ''
         && exists(/databases/$(database)/documents/deliveryAccounts/$(myEmail()));
+    }
+
+    /**
+     * A computer the manager turned into a caja.
+     *
+     * Its own list, like the delivery phones: it is not the office, and what
+     * it may touch is said collection by collection below.
+     */
+    function isCaja() {
+      return myEmail() != ''
+        && exists(/databases/$(database)/documents/cajaAccounts/$(myEmail()));
+    }
+
+    /** The caja this computer is, or ''. */
+    function myCaja() {
+      return isCaja()
+        ? get(/databases/$(database)/documents/cajaAccounts/$(myEmail())).data.get('cajaId', '')
+        : '';
     }
 
     /**
@@ -219,9 +250,12 @@ service cloud.firestore {
     match /farms/{farmId} {
       // The worker's own farm first: their app reads it on every start, and
       // this order answers them without looking at the delivery list at all.
-      allow get: if isAdmin() || (farmId != '' && myFarm() == farmId) || isDelivery();
-      allow list: if isAdmin() || isDelivery();
+      allow get: if isAdmin() || (farmId != '' && myFarm() == farmId) || isDelivery() || isCaja();
+      allow list: if isAdmin() || isDelivery() || isCaja();
       allow write: if isAdmin();
+      // A caja registers a farm and adds a location, as the counter always
+      // has («Nueva farma», «Nueva ubicación»). It never deletes one.
+      allow create, update: if isCaja();
 
       allow update: if isDelivery()
         // The points stay a list of points by location, whatever else is tried.
@@ -275,12 +309,16 @@ service cloud.firestore {
     /* --- clients (the people who eat) ------------------------------------------ */
 
     match /clients/{clientId} {
-      allow get: if isAdmin() || ownsClient(clientId);
-      allow list: if isAdmin();
+      allow get: if isAdmin() || isCaja() || ownsClient(clientId);
+      allow list: if isAdmin() || isCaja();
 
       // A client reads their own record — where they are, what they take, what
       // it costs — and can never edit it. All of it is the kitchen's to set.
       allow write: if isAdmin();
+      // The counter's work on a person: registering them, what they eat, their
+      // days, a pause, a payment moving what they have paid up to. Removing a
+      // person is the office's.
+      allow create, update: if isCaja();
     }
 
     /* --- invoices ------------------------------------------------------------- */
@@ -290,10 +328,10 @@ service cloud.firestore {
     // keeps one worker from reading the whole farm's accounts.
 
     match /invoices/{invoiceId} {
-      allow read: if isAdmin() || ownsClient(resource.data.clientId);
+      allow read: if isAdmin() || isCaja() || ownsClient(resource.data.clientId);
       // Money is written by the kitchen only. A client can see what they owe
       // and talk about it, never change it.
-      allow write: if isAdmin();
+      allow write: if isAdmin() || isCaja();
     }
 
     /* --- receipts -------------------------------------------------------------- */
@@ -303,9 +341,14 @@ service cloud.firestore {
     // rewrite it — not an update, not a delete, not an administrator. A payment
     // taken in error is corrected by a second, negative receipt, which leaves
     // both halves of what happened visible.
+    //
+    // A caja takes payments — that is what it is — and every receipt it writes
+    // carries which caja took it. The database checks the name against the
+    // computer's own, so a till cannot put its money on another till's shift.
     match /receipts/{receiptId} {
-      allow read: if isAdmin() || ownsClient(resource.data.clientId);
-      allow create: if isAdmin();
+      allow read: if isAdmin() || isCaja() || ownsClient(resource.data.clientId);
+      allow create: if isAdmin()
+        || (myCaja() != '' && request.resource.data.get('cajaId', '') == myCaja());
       allow update, delete: if false;
     }
 
@@ -371,9 +414,13 @@ service cloud.firestore {
     // first computer open on that day carries out. Written and read by the
     // team only; a worker never sees what is planned for anybody, themselves
     // included. Cancelled, not deleted: it is the record of who planned what.
+    //
+    // A caja leaves them too — "from Monday" is asked at the counter — and
+    // cancels them; carrying them out is left to the office's and the
+    // kitchen's computers (see js/data/store.js).
     match /scheduled/{setId} {
-      allow read: if isAdmin();
-      allow create, update: if isAdmin();
+      allow read: if isAdmin() || isCaja();
+      allow create, update: if isAdmin() || isCaja();
       allow delete: if false;
     }
 
@@ -397,7 +444,9 @@ service cloud.firestore {
     // read by the team. A line is a record: nobody edits or deletes one.
     match /movements/{moveId} {
       allow read: if isAdmin();
-      allow create: if isAdmin()
+      // A caja writes its lines like the rest of the team, and cannot read the
+      // record it is adding to.
+      allow create: if (isAdmin() || isCaja())
         && request.resource.data.kind is string
         && request.resource.data.text is string
         && request.resource.data.text.size() <= 500;
@@ -417,6 +466,56 @@ service cloud.firestore {
     // worker still reads only their own thread.
     match /{path=**}/messages/{messageId} {
       allow read: if isAdmin();
+    }
+
+    /* --- Cajas --------------------------------------------------------------------- */
+
+    // The store's tills, as the office keeps them: the name of each, its PIN,
+    // what it may do, and which computer it is on. The office's and nobody
+    // else's — this is where the PINs are.
+    match /cajas/{cajaId} {
+      allow read, write: if isAdmin();
+    }
+
+    // What a caja's computer is given of its own record: its name, what it
+    // may do, and a scramble of its PIN to compare what is typed against —
+    // never the PIN. A computer may read the one of its own caja and no
+    // other, and never list them.
+    match /cajaKeys/{cajaId} {
+      allow get: if isAdmin() || (myCaja() != '' && myCaja() == cajaId);
+      allow list: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // Which accounts are cajas, and which caja each one is. Document id is
+    // the lowercased address. Written by the manager when she sets a computer
+    // up, deleted to cut that computer off — at once. A computer may look
+    // itself up, which is how its page knows what it is.
+    match /cajaAccounts/{email} {
+      allow get: if isAdmin() || (signedIn() && email == myEmail());
+      allow list: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // One shift of one caja: opened with the PIN, closed with its report.
+    // The caja's computer opens its own, writes on it while it is open — what
+    // was done, when it was locked — and closes it. A closed shift is a
+    // record: the computer cannot open it again or rewrite it, and cannot
+    // touch another caja's. The office reads them all, and may close one
+    // somebody left open. Nobody deletes one.
+    match /cajaShifts/{shiftId} {
+      allow read: if isAdmin()
+        || (myCaja() != '' && resource.data.cajaId == myCaja());
+      allow create: if isAdmin()
+        || (myCaja() != ''
+            && request.resource.data.cajaId == myCaja()
+            && request.resource.data.status == 'open');
+      allow update: if isAdmin()
+        || (myCaja() != ''
+            && resource.data.cajaId == myCaja()
+            && resource.data.status == 'open'
+            && request.resource.data.cajaId == resource.data.cajaId);
+      allow delete: if false;
     }
 
     /* --- Entregas ------------------------------------------------------------------ */

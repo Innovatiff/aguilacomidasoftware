@@ -63,6 +63,17 @@ const state = {
 
 const subscribers = new Set();
 let stops = [];
+/**
+ * This page is one of the store's cajas (js/caja/main.js).
+ *
+ * A caja is its cashier's hands and nothing else. It does not carry out the
+ * Programador — a payment left for today would land on that caja's shift, with
+ * no money in its drawer — nor pause anybody on its own; the office's and the
+ * kitchen's computers do both, as they always have. And it does not read what
+ * its screens never show and its account may not see: the message inbox, and
+ * the six hundred most recent receipts the notebook page is built from.
+ */
+let till = false;
 
 export const store = state;
 
@@ -124,6 +135,7 @@ function checkDay() {
  * sets are all in — a change is worked out from what they are now.
  */
 function runDue() {
+  if (till) return;
   const { loaded } = state;
   if (!loaded.clients || !loaded.farms || !loaded.schedule || !loaded.pricing) return;
   runSchedule({
@@ -148,6 +160,7 @@ function runDue() {
 const pausing = new Map();        // client id → the last day it was done for
 const PAUSE_AGAIN_AFTER = 5 * 60 * 1000;
 function pauseFinished() {
+  if (till) return;
   for (const client of state.clients) {
     if (client.status !== 'active' || !client.endsOn || client.endsOn >= state.day) continue;
     if (pausing.get(client.id) === client.endsOn) continue;
@@ -194,9 +207,19 @@ export const firstError = () => {
   return key ? { key, error: state.errors[key] } : null;
 };
 
-export function startStore() {
+/**
+ * @param {object} [options]
+ * @param {boolean} [options.till]  this page is a caja — see `till` above
+ */
+export function startStore({ till: asTill = false } = {}) {
   stopStore();
+  till = asTill;
   state.errors = {};
+  if (till) {
+    // Nothing to wait for: neither is read here.
+    state.loaded.receipts = true;
+    state.loaded.conversations = true;
+  }
 
   stops = [
     // Not fatal if it fails: a receipt with the default header still prints,
@@ -255,25 +278,28 @@ export function startStore() {
       emit();
     }, failed('outstanding')),
 
-    // Enough of the till to answer "when did this one last pay?" for everybody
-    // on the notebook page, in one query instead of one per client.
-    watchRecentReceipts((rows) => {
-      state.receipts = rows;
-      state.loaded.receipts = true;
-      emit();
-    }, failed('receipts')),
+    ...(till ? [] : [
+      // Enough of the till to answer "when did this one last pay?" for everybody
+      // on the notebook page, in one query instead of one per client.
+      watchRecentReceipts((rows) => {
+        state.receipts = rows;
+        state.loaded.receipts = true;
+        emit();
+      }, failed('receipts')),
 
-    watchConversations((rows) => {
-      state.conversations = rows;
-      state.loaded.conversations = true;
-      emit();
-    }, failed('conversations')),
+      watchConversations((rows) => {
+        state.conversations = rows;
+        state.loaded.conversations = true;
+        emit();
+      }, failed('conversations')),
+    ]),
   ];
 }
 
 export function stopStore() {
   for (const stop of stops) { try { stop(); } catch { /* already detached */ } }
   stops = [];
+  till = false;
   // The scan belongs to the account that asked for it. Leaving it behind means
   // the next person to sign in gets the last one's bills — and, because a
   // finished scan never runs again on its own, gets them for good. The report's

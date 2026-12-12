@@ -140,7 +140,7 @@ const TYPES = {
 };
 
 /**
- * Serves the repository the way Netlify does: real files, the two short addresses, the panel for the rest.
+ * Serves the repository the way Netlify does: real files, the three short addresses, the panel for the rest.
  *
  * `site.swap('/sw.js', text)` answers that address with another text from
  * then on — yesterday's version of a file, to see today's take over from it —
@@ -153,6 +153,7 @@ export function startSite() {
     let name = decodeURIComponent(url.pathname);
     if (name === '/entregas' || name === '/entregas/') name = '/entregas.html';
     if (name === '/empaque' || name === '/empaque/') name = '/empaque.html';
+    if (name === '/caja' || name === '/caja/') name = '/caja.html';
     if (swaps.has(name)) {
       response.writeHead(200, { 'content-type': TYPES[path.extname(name)] || 'application/octet-stream', 'cache-control': 'no-store' });
       response.end(swaps.get(name));

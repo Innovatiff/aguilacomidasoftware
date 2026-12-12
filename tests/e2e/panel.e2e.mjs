@@ -51,7 +51,7 @@ const panel = await open(site, { path: '/', viewport: { width: 1366, height: 768
 check('the office signs in', await panelIn(panel));
 let text = await panel.text();
 check('Inicio draws', /Inicio/.test(text) && !/No encontrado/.test(text));
-check('the rail has Entregas, last', /Programador \| Entregas/.test(text), text.slice(0, 200));
+check('the rail has Entregas, and Cajas after it, last', /Programador \| Entregas \| Cajas \| ES/.test(text), text.slice(0, 220));
 await shot(panel, 'p01-inicio-1366');
 same('the rail\'s places, the language and the version do not overlap at 1366×768',
   await panel.page.evaluate(() => {

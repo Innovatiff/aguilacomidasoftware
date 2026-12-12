@@ -1,0 +1,556 @@
+rules_version = '2';
+
+/**
+ * El Águila Cocina — Firestore security rules.
+ *
+ * The shape of the data: a `farm` is a place (Mucci Farms) with its locations
+ * and its commercial terms; a `client` is one person who eats there, belonging
+ * to exactly one farm and one of its locations, billed individually.
+ *
+ * Identity is decided by the signed-in account's *email address*, and both
+ * lists that matter are written from inside the panel:
+ *
+ *   staff/{email}         — may run the kitchen panel. Managed in
+ *                           Ajustes → Equipo.
+ *   clientEmails/{email}  — belongs to one client. Written when the kitchen
+ *                           registers that person or changes their email.
+ *   deliveryAccounts/{email} — a phone that runs Entregas, and nothing else.
+ *                           Written when the office activates a phone in
+ *                           Entregas → Teléfonos.
+ *
+ * So onboarding anybody is the same act: type their email into the panel. No
+ * Firestore documents to hand-write, no access codes to read over the phone,
+ * and nothing in this file to edit after the first day.
+ *
+ * **A delivery phone is not staff, on purpose.** It sees the farms and their
+ * locations, the route, and what goes to each stop today — and none of what
+ * the office works with: no client's file, no bill, no receipt, no message,
+ * no report, no team list. That wall is here, in the database, and not only
+ * in which buttons the app shows: a phone lost on a farm road, or taken apart
+ * by somebody curious, holds a key that opens the route and nothing more.
+ *
+ * Why not simply "has an Auth account"? Because this project's API key is
+ * public — it ships in the browser — and Firebase's account-creation endpoint
+ * is public with it. Anyone can create an Auth account against this project
+ * without going near either app, so being in Authentication proves nothing.
+ * Being in one of these two lists does, because only an admin can write them.
+ *
+ * The first admin is the one exception, and it happens once: whoever creates
+ * `config/bootstrap` may add themselves to `staff`. Firestore rejects a create
+ * on a document that already exists, so that race has exactly one winner and
+ * the marker can never be updated or deleted.
+ *
+ * On list queries: Firestore evaluates these rules against every document a
+ * query would return, so an unscoped `list` on invoices or receipts simply
+ * fails. That is what confines a client to their own rows — the query has to
+ * carry `where('clientId', '==', <their own id>)` to be allowed at all.
+ */
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    /* --- Identity ---------------------------------------------------------- */
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    /** The signed-in address, lowercased, or '' when there is none. */
+    function myEmail() {
+      return signedIn() && request.auth.token.email != null
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function isAdmin() {
+      return myEmail() != ''
+        && exists(/databases/$(database)/documents/staff/$(myEmail()));
+    }
+
+    /**
+     * A phone the office activated for Entregas.
+     *
+     * Its own list, not a kind of staff: `isAdmin()` opens everything, and
+     * the whole point of this account is that it does not.
+     */
+    function isDelivery() {
+      return myEmail() != ''
+        && exists(/databases/$(database)/documents/deliveryAccounts/$(myEmail()));
+    }
+
+    /**
+     * The client this address was registered for, or ''.
+     *
+     * Note there is no step where anybody claims anything: the kitchen writes
+     * the address, and that write *is* the authorisation. Nothing the client
+     * does can change which record they belong to.
+     */
+    function myClient() {
+      return myEmail() != ''
+        && exists(/databases/$(database)/documents/clientEmails/$(myEmail()))
+        ? get(/databases/$(database)/documents/clientEmails/$(myEmail())).data.clientId
+        : '';
+    }
+
+    function ownsClient(clientId) {
+      return clientId != null && clientId != '' && myClient() == clientId;
+    }
+
+    /**
+     * The farm the signed-in client works at, or ''.
+     *
+     * Two hops — email to client, client to farm — so it is only used on the
+     * `farms` collection itself, where a worker may read the place they eat at
+     * and nothing else.
+     */
+    function myFarm() {
+      return myClient() != ''
+        && exists(/databases/$(database)/documents/clients/$(myClient()))
+        ? get(/databases/$(database)/documents/clients/$(myClient())).data.get('farmId', '')
+        : '';
+    }
+
+    /** The one account that claimed the first-administrator seat. */
+    function isFounder() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/config/bootstrap)
+        && get(/databases/$(database)/documents/config/bootstrap).data.ownerUid == request.auth.uid;
+    }
+
+    /** Keys this write is changing. */
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    /* --- staff -------------------------------------------------------------- */
+
+    // Document id is the lowercased email address. Adding one grants the whole
+    // panel — every farm's contact details, every delivery, every payment — so
+    // only an existing admin may write here.
+    match /staff/{email} {
+      // Anyone signed in may check their own entry; that is how the panel
+      // knows whether to let them in. Reading somebody else's is admin-only.
+      allow get: if isAdmin() || (signedIn() && email == myEmail());
+      allow list: if isAdmin();
+
+      // The founder adding themselves, once, right after claiming the seat.
+      allow create: if isAdmin()
+        || (isFounder() && email == myEmail());
+
+      allow update: if isAdmin();
+
+      // An admin may not lock the kitchen out by removing the last of
+      // themselves by accident — that check lives in the app, which can count
+      // the collection; rules cannot.
+      allow delete: if isAdmin();
+    }
+
+    /* --- config ------------------------------------------------------------- */
+
+    // Two different things live here.
+    //
+    // `bootstrap` is the create-once marker for the first administrator: never
+    // updated, never deleted, so the seat cannot be re-claimed.
+    //
+    // Everything else is ordinary settings the kitchen maintains — today that
+    // is `pricing`, the fortnight price of each plan. Anybody signed in may
+    // read it, because both apps quote the price of the fortnight in progress;
+    // only an admin may write it.
+    match /config/{docId} {
+      allow get: if signedIn();
+      allow list: if isAdmin();
+
+      allow create: if docId == 'bootstrap'
+        && signedIn()
+        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerEmail', 'at'])
+        && request.resource.data.ownerUid == request.auth.uid;
+
+      allow create, update: if isAdmin() && docId != 'bootstrap';
+
+      // Settings are corrected by writing over them, never by disappearing.
+      allow delete: if false;
+    }
+
+    /* --- clientEmails -------------------------------------------------------- */
+
+    // Which client an address belongs to. Written by the panel when a person is
+    // registered or their email changed; read by that person to find themselves.
+    match /clientEmails/{email} {
+      allow get: if isAdmin() || (signedIn() && email == myEmail());
+      allow list: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    /* --- users --------------------------------------------------------------- */
+
+    // Personal details only — a display name and a phone number. This document
+    // carries no authority at all: who you are is decided by `staff` and
+    // `clientEmails`, both of which only an admin can write.
+    match /users/{uid} {
+      allow get: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow list: if isAdmin();
+
+      allow create, update: if isAdmin()
+        || (signedIn()
+            && request.auth.uid == uid
+            && request.resource.data.keys().hasOnly(
+                 ['name', 'email', 'phone', 'createdAt', 'updatedAt', 'lastSeenAt']));
+
+      allow delete: if isAdmin();
+    }
+
+    /* --- farms ---------------------------------------------------------------- */
+
+    // The place, its locations and the terms agreed with it. A worker may read
+    // the farm they eat at — the app shows its name and delivery window — and
+    // can never write it: the price is an agreement between the kitchen and the
+    // farm, not something the person eating gets a say in.
+    //
+    // A delivery phone reads them all — a route is a list of farms and their
+    // locations — and may write exactly three things, each of them something
+    // only the person standing there can know:
+    //
+    //   the point of a location (`geo`): where it is, taken on the spot;
+    //   one new location at the end of a farm's list, nothing else moved;
+    //   a farm nobody had written down yet, with the locations found there.
+    //
+    // Never a name, a phone number, the days it is served or anything else
+    // the office agreed with the farm; never a location removed or renamed.
+    match /farms/{farmId} {
+      // The worker's own farm first: their app reads it on every start, and
+      // this order answers them without looking at the delivery list at all.
+      allow get: if isAdmin() || (farmId != '' && myFarm() == farmId) || isDelivery();
+      allow list: if isAdmin() || isDelivery();
+      allow write: if isAdmin();
+
+      allow update: if isDelivery()
+        // The points stay a list of points by location, whatever else is tried.
+        && request.resource.data.get('geo', {}) is map
+        && (
+          changed().hasOnly(['geo'])
+          || (changed().hasOnly(['geo', 'locations', 'updatedAt']) && addsOneLocation())
+        );
+      allow create: if isDelivery() && isFarmFromTheRoad();
+    }
+
+    /** The farm's list of locations as it was, plus exactly one at the end. */
+    function addsOneLocation() {
+      let before = resource.data.get('locations', []);
+      let after = request.resource.data.get('locations', []);
+      return after is list
+        && after.size() == before.size() + 1
+        // (An empty stretch of a list cannot be asked for, so a farm with no
+        // locations yet is its own case.)
+        && (before.size() == 0 || after[0:before.size()] == before)
+        && isLocation(after[before.size()]);
+    }
+
+    function isLocation(place) {
+      return place is map
+        && place.keys().hasOnly(['id', 'name'])
+        && place.id is string && place.id.size() > 0 && place.id.size() <= 40
+        && place.name is string && place.name.size() > 0 && place.name.size() <= 80;
+    }
+
+    /**
+     * A farm written from a delivery phone: a name and the locations found
+     * there, marked as coming from the road so the office can complete it.
+     * The same fields the kitchen's own «Nueva farma» writes, and no others.
+     */
+    function isFarmFromTheRoad() {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          'name', 'contactName', 'phone', 'address', 'notes', 'status', 'locations',
+          'deliveryDays', 'deliveryWindow', 'cycleAnchor', 'defaultPayEvery', 'graceDays',
+          'defaultMealsPerDay', 'geo', 'fromDelivery',
+          'createdAt', 'updatedAt', 'createdBy', 'createdByName',
+        ])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 80
+        && data.status == 'active'
+        && data.fromDelivery == true
+        && data.locations is list && data.locations.size() >= 1 && data.locations.size() <= 6
+        && isLocation(data.locations[0]);
+    }
+
+    /* --- clients (the people who eat) ------------------------------------------ */
+
+    match /clients/{clientId} {
+      allow get: if isAdmin() || ownsClient(clientId);
+      allow list: if isAdmin();
+
+      // A client reads their own record — where they are, what they take, what
+      // it costs — and can never edit it. All of it is the kitchen's to set.
+      allow write: if isAdmin();
+    }
+
+    /* --- invoices ------------------------------------------------------------- */
+
+    // Each bill names the person it is for. A query without
+    // `where('clientId', '==', <their own>)` fails per-document, which is what
+    // keeps one worker from reading the whole farm's accounts.
+
+    match /invoices/{invoiceId} {
+      allow read: if isAdmin() || ownsClient(resource.data.clientId);
+      // Money is written by the kitchen only. A client can see what they owe
+      // and talk about it, never change it.
+      allow write: if isAdmin();
+    }
+
+    /* --- receipts -------------------------------------------------------------- */
+
+    // Proof that money changed hands, written once at the counter and read by
+    // the person who paid. It is the only record they hold, so nothing may
+    // rewrite it — not an update, not a delete, not an administrator. A payment
+    // taken in error is corrected by a second, negative receipt, which leaves
+    // both halves of what happened visible.
+    match /receipts/{receiptId} {
+      allow read: if isAdmin() || ownsClient(resource.data.clientId);
+      allow create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    /* --- conversations -------------------------------------------------------- */
+
+    match /conversations/{clientId} {
+      allow get: if isAdmin() || ownsClient(clientId);
+      allow list: if isAdmin();
+
+      // Both sides maintain the thread summary as they post. A client may only
+      // touch their own thread, and only the fields a message send updates.
+      allow create: if isAdmin() || ownsClient(clientId);
+      allow update: if isAdmin()
+        || (ownsClient(clientId)
+            && changed().hasOnly([
+                 'clientId', 'clientName', 'lastMessage', 'lastAt', 'lastSenderRole',
+                 'lastSenderName', 'lastKind', 'unreadAdmin', 'unreadClient',
+                 'clientReadAt', 'members', 'updatedAt',
+               ]));
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow read: if isAdmin() || ownsClient(clientId);
+
+        // You may only post as yourself, and only into your own thread — and
+        // as what you are: a client cannot sign a message as the kitchen.
+        allow create: if ((isAdmin() && request.resource.data.senderRole == 'admin')
+            || (ownsClient(clientId) && request.resource.data.senderRole == 'client'))
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 4000;
+
+        // System notes are written by the kitchen alongside a payment or an
+        // incident; they carry no sender.
+        allow create: if isAdmin()
+          && request.resource.data.senderRole == 'system';
+
+        // A sent message is a record. Nobody edits or deletes it.
+        allow update, delete: if false;
+      }
+    }
+
+    /* --- packers ---------------------------------------------------------------- */
+
+    // The people who pack the food each morning, and the number each one types
+    // so their name lands on that morning's record.
+    //
+    // The number is a name tag, not a password: the screen it opens already
+    // sits inside the panel, behind a signed-in kitchen account, so anybody who
+    // could type it could reach every other screen without it. Kitchen-only all
+    // the same — a list of staff and their numbers is not something to leave
+    // where every worker's phone can read it, which is also why it does not
+    // live in `config`, where any signed-in account may `get`.
+    match /packers/{packerId} {
+      allow read, write: if isAdmin();
+    }
+
+    /* --- scheduled ---------------------------------------------------------- */
+
+    // The Programador: changes the office leaves for a future day — two comidas
+    // from Monday, a new location from the 28th, a payment on Friday — that the
+    // first computer open on that day carries out. Written and read by the
+    // team only; a worker never sees what is planned for anybody, themselves
+    // included. Cancelled, not deleted: it is the record of who planned what.
+    match /scheduled/{setId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    /* --- packRuns --------------------------------------------------------------- */
+
+    // One document per libreta per morning: who packed it, when they started,
+    // when they finished, how many people it held. It is the answer to "whose
+    // list was this?" when somebody's food was missed, so it may be written and
+    // corrected but never deleted.
+    match /packRuns/{runId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    /* --- movements -------------------------------------------------------------- */
+
+    // Movimientos: a line for each change somebody made that the database would
+    // otherwise write over — one comida became two, a note, a new location —
+    // with who and when, for the report. Written by the team as it works and
+    // read by the team. A line is a record: nobody edits or deletes one.
+    match /movements/{moveId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.kind is string
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 500;
+      // A delivery phone writes down what it changed — a point saved, a new
+      // location — as its own kind of line, so the office can see who put a
+      // house where. It cannot read the record it is adding to.
+      allow create: if isDelivery()
+        && request.resource.data.kind == 'entrega'
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 500;
+      allow update, delete: if false;
+    }
+
+    // Movimientos also reads the messages of a span across every thread at
+    // once (a collection-group query). Reading only, and the team only:
+    // writing a message still goes through its own thread's rules above, and a
+    // worker still reads only their own thread.
+    match /{path=**}/messages/{messageId} {
+      allow read: if isAdmin();
+    }
+
+    /* --- Entregas ------------------------------------------------------------------ */
+
+    // Which accounts are delivery phones. Document id is the lowercased
+    // address, as in `staff`. The office writes it when it activates a phone
+    // and deletes it to cut that phone off — at once, wherever it is. A phone
+    // may look itself up, which is how the app knows what it is.
+    match /deliveryAccounts/{email} {
+      allow get: if isAdmin() || (signedIn() && email == myEmail());
+      allow list: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // Who may deliver, as the phones see it: one document per person, named
+    // by a scramble of their PIN, holding their name and the libreta the
+    // office gave them. A phone can ask for one only by that name — so it has
+    // to be told the PIN to find out whose it is — and can never list them.
+    // The PINs themselves stay in `packers`, which no phone can read.
+    match /couriers/{code} {
+      allow get: if isAdmin() || isDelivery();
+      allow list: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // A libreta's route: the order its stops are driven in, and where the
+    // vans leave from. Read and corrected from the road as well as from the
+    // office; never deleted, because the morning's delivery reads it.
+    //
+    // One document here is not a route: `routes/maps`, the kitchen's key with
+    // its map provider (satellite picture, roads). It sits here because this
+    // is exactly who should reach it — the office writes it, the delivery
+    // phones read it, and a client of the kitchen cannot read anything in
+    // here at all. A phone may read it and never write it.
+    match /routes/{routeId} {
+      allow get: if isAdmin() || isDelivery();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin();
+      // A phone writes the fields a route is made of, and no others.
+      allow create, update: if isDelivery()
+        && routeId != 'maps'
+        && request.resource.data.keys().hasOnly([
+             'lineId', 'order', 'extra', 'roundTrip', 'recorded', 'optimized',
+             'kitchen', 'updatedAt', 'updatedByName',
+           ]);
+      allow delete: if false;
+    }
+
+    // One ride along a route, written down stop by stop as it happens: who,
+    // when, and the point taken at each place. It is what an order is
+    // compared against, so the phone that is riding writes it.
+    match /routeRuns/{runId} {
+      allow get: if isAdmin() || isDelivery();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin();
+      allow create, update: if isDelivery()
+        && request.resource.data.keys().hasOnly([
+             'lineId', 'lineName', 'day', 'by', 'startedAt', 'finishedAt',
+             'kitchen', 'points', 'updatedAt',
+           ]);
+      allow delete: if isAdmin();
+    }
+
+    // One libreta's delivery on one day. Two hands write it, and each only
+    // its own half: the kitchen's computers put in what goes to each stop
+    // (`load`), counted from the people it packed for, and what the office
+    // wrote down for the people of that stop (`notes`); the phone puts in what
+    // it did — who is driving, which stops were handed over and when. A phone
+    // cannot change the count it is delivering against, nor the office's notes.
+    match /deliveryDays/{dayId} {
+      allow get: if isAdmin() || isDelivery();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin();
+      // A phone may be first to the day — out before any computer was opened —
+      // and then it opens the record under its true name and nothing else.
+      allow create: if isDelivery()
+        && request.resource.data.keys().hasOnly([
+             'date', 'lineId', 'lineName', 'courier', 'startedAt', 'finishedAt',
+             'done', 'updatedAt',
+           ])
+        && request.resource.data.date is string
+        && request.resource.data.lineId is string
+        && dayId == request.resource.data.date + '_' + request.resource.data.lineId;
+      allow update: if isDelivery()
+        && changed().hasOnly(['courier', 'startedAt', 'finishedAt', 'done', 'updatedAt', 'lineName']);
+      allow delete: if false;
+    }
+
+    // What the drivers tell each other about a stop: "the gate is the blue
+    // one", "leave it with the foreman". One note per location, named like the
+    // stop (`farmId:locationId`), written and read from the road and from the
+    // office. Its own collection and not a field of the farm, on purpose: a
+    // farm's document can be read by the people who eat there, and this is the
+    // kitchen talking to itself about their house.
+    match /placeNotes/{noteId} {
+      allow read: if isAdmin() || isDelivery();
+      allow create, update: if isAdmin();
+      allow create, update: if isDelivery()
+        && request.resource.data.keys().hasOnly([
+             'key', 'farmId', 'locationId', 'text', 'at', 'by', 'updatedAt',
+           ])
+        && request.resource.data.key == noteId
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 500;
+      allow delete: if isAdmin() || isDelivery();
+    }
+
+    // The road between two stops, as a van actually drove it: the line the
+    // map draws from one door to the next. Nobody types these — a phone that
+    // is delivering writes down the way it came, the first time it comes that
+    // way. Named by the two places it joins (`from>to`), so there is one road
+    // per pair and a better one simply takes its place.
+    match /roadLegs/{legId} {
+      allow read: if isAdmin() || isDelivery();
+      allow create, update: if isAdmin();
+      allow create, update: if isDelivery()
+        && request.resource.data.keys().hasOnly([
+             'from', 'to', 'line', 'm', 's', 'at', 'by', 'day', 'updatedAt',
+           ])
+        && request.resource.data.from is string
+        && request.resource.data.to is string
+        && legId == request.resource.data.from + '>' + request.resource.data.to
+        && request.resource.data.line is string
+        && request.resource.data.line.size() > 0
+        && request.resource.data.line.size() <= 20000
+        && request.resource.data.m is number;
+      allow delete: if isAdmin();
+    }
+
+    /* --- everything else ------------------------------------------------------- */
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

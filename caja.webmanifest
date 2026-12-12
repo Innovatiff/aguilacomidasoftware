@@ -1,0 +1,20 @@
+{
+  "name": "El Águila · Caja",
+  "short_name": "Caja",
+  "description": "La caja de la tienda: cobrar, cambiar lo que come cada cliente y ver sus pagos.",
+  "id": "/aguila-caja",
+  "start_url": "./caja.html",
+  "scope": "./caja.html",
+  "display": "standalone",
+  "background_color": "#21262c",
+  "theme_color": "#21262c",
+  "lang": "es",
+  "dir": "ltr",
+  "categories": ["business", "food"],
+  "icons": [
+    { "src": "./assets/caja.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "./assets/caja-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/caja-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/caja-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

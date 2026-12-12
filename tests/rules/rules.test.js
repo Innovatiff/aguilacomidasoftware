@@ -18,7 +18,7 @@ import {
 } from '@firebase/rules-unit-testing';
 import {
   doc, getDoc, setDoc, updateDoc, deleteDoc, collection, collectionGroup, query, where, getDocs,
-  deleteField,
+  deleteField, writeBatch, runTransaction, arrayUnion, orderBy, limit,
 } from 'firebase/firestore';
 
 const results = [];
@@ -646,6 +646,206 @@ await check('a phone that was cut off no longer reads the route', getDoc(doc(pho
 await check('a phone that was cut off can no longer save a point', updateDoc(doc(phone, 'farms/fA'), { 'geo.loc_a': POINT }), false);
 await check('a phone that was cut off no longer reads or writes notes', setDoc(doc(phone, 'placeNotes/fA:loc_a'), NOTE), false);
 await check('a phone that was cut off no longer reads the map provider\'s key', getDoc(doc(phone, 'routes/maps')), false);
+
+/* --- Cajas ---------------------------------------------------------------------- */
+
+console.log('\n--- Cajas: a computer that is one of the store\'s tills ---------------');
+
+const CAJA = 'caja.k7m2x9qd@aguilacocina.app';     // the computer that is Caja 1
+const CAJA2 = 'caja.w2x3y4z5@aguilacocina.app';    // the one that is Caja 2
+const PHONE2 = 'entregas.b2c3d4e5@aguilacocina.app';
+
+await env.withSecurityRulesDisabled(async (ctx) => {
+  const db = ctx.firestore();
+  await setDoc(doc(db, 'cajas/k1'), { name: 'Caja 1', pin: '4821', active: true, device: { email: CAJA } });
+  await setDoc(doc(db, 'cajas/k2'), { name: 'Caja 2', pin: '7733', active: true, device: { email: CAJA2 } });
+  await setDoc(doc(db, 'cajaKeys/k1'), { name: 'Caja 1', check: 'a'.repeat(64), len: 4, active: true });
+  await setDoc(doc(db, 'cajaKeys/k2'), { name: 'Caja 2', check: 'b'.repeat(64), len: 4, active: true });
+  await setDoc(doc(db, `cajaAccounts/${CAJA}`), { email: CAJA, cajaId: 'k1', cajaName: 'Caja 1' });
+  await setDoc(doc(db, `cajaAccounts/${CAJA2}`), { email: CAJA2, cajaId: 'k2', cajaName: 'Caja 2' });
+  await setDoc(doc(db, 'cajaShifts/s1'), { cajaId: 'k1', cajaName: 'Caja 1', status: 'open', day: '2026-12-11', openedMs: 1, log: [] });
+  await setDoc(doc(db, 'cajaShifts/s0'), { cajaId: 'k1', cajaName: 'Caja 1', status: 'closed', day: '2026-12-10', openedMs: 1, closedMs: 2 });
+  await setDoc(doc(db, 'cajaShifts/s2'), { cajaId: 'k2', cajaName: 'Caja 2', status: 'open', day: '2026-12-11', openedMs: 1, log: [] });
+  await setDoc(doc(db, `deliveryAccounts/${PHONE2}`), { email: PHONE2 });
+  await setDoc(doc(db, 'packers/p1'), { name: 'Juan', pin: '4821', active: true });
+  await setDoc(doc(db, 'scheduled/s1'), { on: '2026-12-14', state: 'pending', kind: 'meals', clientId: 'cA' });
+  await setDoc(doc(db, 'movements/mv1'), { kind: 'plan', text: 'x' });
+  await setDoc(doc(db, 'config/packing'), { lines: [] });
+  await setDoc(doc(db, 'config/business'), { name: 'El Águila' });
+  await setDoc(doc(db, 'packRuns/2026-12-11_l1'), { lineId: 'l1' });
+  await setDoc(doc(db, 'routes/l1'), { lineId: 'l1', order: [] });
+  await setDoc(doc(db, `deliveryAccounts/otro@aguilacocina.app`), { email: 'otro@aguilacocina.app' });
+  await setDoc(doc(db, 'users/admin1'), { name: 'María', email: KITCHEN });
+});
+
+const caja = as('caja-uid', CAJA);
+const caja2 = as('caja2-uid', CAJA2);
+const phone2 = as('phone2-uid', PHONE2);
+
+const RECEIPT = {
+  clientId: 'cA', clientName: 'Rafael Núñez', amount: 140, method: 'cash', date: '2026-12-11',
+  folio: 'R-261211-CAJA', applied: [], balanceAfter: 0, takenByName: 'Caja 1',
+  cajaId: 'k1', cajaName: 'Caja 1', shiftId: 's1', at: new Date(),
+};
+
+// What it is, and what it works with.
+await check('a caja looks itself up', getDoc(doc(caja, `cajaAccounts/${CAJA}`)), true);
+await check('a caja reads its own key', getDoc(doc(caja, 'cajaKeys/k1')), true);
+await check('a caja lists the clients', getDocs(collection(caja, 'clients')), true);
+await check('a caja reads one client', getDoc(doc(caja, 'clients/cA')), true);
+await check('a caja lists the farms', getDocs(collection(caja, 'farms')), true);
+await check('a caja reads one farm', getDoc(doc(caja, 'farms/fA')), true);
+await check('a caja lists what is owed', getDocs(query(collection(caja, 'invoices'), where('settled', '==', false))), true);
+await check('a caja reads one person\'s bills', getDocs(query(collection(caja, 'invoices'), where('clientId', '==', 'cA'))), true);
+await check('a caja reads a receipt', getDoc(doc(caja, 'receipts/rA')), true);
+await check('a caja reads one person\'s payments', getDocs(query(collection(caja, 'receipts'), where('clientId', '==', 'cA'))), true);
+await check('a caja reads a day\'s receipts', getDocs(query(collection(caja, 'receipts'), where('date', '==', '2026-08-20'))), true);
+await check('a caja reads its shift\'s receipts', getDocs(query(collection(caja, 'receipts'), where('shiftId', '==', 's1'))), true);
+await check('a caja reads the price list', getDoc(doc(caja, 'config/pricing')), true);
+await check('a caja reads the libretas, to say where somebody new is packed', getDoc(doc(caja, 'config/packing')), true);
+await check('a caja reads the header of the receipt', getDoc(doc(caja, 'config/business')), true);
+await check('a caja reads what is programmed', getDocs(collection(caja, 'scheduled')), true);
+
+// The counter's work.
+await check('a caja registers a client',
+  setDoc(doc(caja, 'clients/cNew'), { name: 'Nuevo', farmId: 'fA', locationId: 'loc_a', mealsPerDay: 1, status: 'active' }), true);
+await check('a caja changes what a client eats', updateDoc(doc(caja, 'clients/cA'), { mealsPerDay: 1 }), true);
+await check('a caja pauses a client', updateDoc(doc(caja, 'clients/cA'), { status: 'paused' }), true);
+await check('a caja registers a farm',
+  setDoc(doc(caja, 'farms/fNew'), { name: 'Nueva', status: 'active', locations: [{ id: 'loc_n', name: 'Casa' }] }), true);
+await check('a caja adds a location to a farm',
+  updateDoc(doc(caja, 'farms/fA'), { locations: [{ id: 'loc_a', name: 'Casa 1' }, { id: 'loc_b', name: 'Bloque Norte' }, { id: 'loc_z', name: 'Casa 9' }] }), true);
+await check('a caja adds a debt', setDoc(doc(caja, 'invoices/cA_charge1'), { clientId: 'cA', kind: 'charge', amount: 20, paid: 0, settled: false }), true);
+await check('a caja corrects a bill', updateDoc(doc(caja, 'invoices/cA_2026-08-05'), { amount: 200 }), true);
+await check('a caja removes a bill emptied by a correction', deleteDoc(doc(caja, 'invoices/cA_charge1')), true);
+await check('a caja takes a payment, with its own name on the receipt', setDoc(doc(caja, 'receipts/rC1'), RECEIPT), true);
+await check('a caja takes a payment in one go: the bill, the receipt and the person',
+  runTransaction(caja, async (tx) => {
+    const bill = await tx.get(doc(caja, 'invoices/cA_2026-08-05'));
+    tx.set(doc(caja, 'invoices/cA_2026-08-05'), { ...bill.data(), paid: 140 }, { merge: true });
+    tx.set(doc(caja, 'invoices/cA_2026-08-19'), { clientId: 'cA', amount: 140, paid: 0, settled: false });
+    tx.set(doc(caja, 'receipts/rC2'), { ...RECEIPT, folio: 'R-261211-CAJ2' });
+    tx.update(doc(caja, 'clients/cA'), { paidThrough: '2026-08-18' });
+  }), true);
+await check('a caja keeps a payment that could not be applied', setDoc(doc(caja, 'receipts/rC3'), { ...RECEIPT, held: true, unapplied: 140 }), true);
+await check('a caja leaves a change for another day',
+  setDoc(doc(caja, 'scheduled/sC'), { on: '2026-12-14', state: 'pending', kind: 'meals', clientId: 'cA', value: { mealsPerDay: 2 }, createdByName: 'Caja 1' }), true);
+await check('a caja cancels a programmed change', updateDoc(doc(caja, 'scheduled/sC'), { state: 'cancelled' }), true);
+await check('a caja writes down what it changed',
+  setDoc(doc(caja, 'movements/mvC'), { kind: 'plan', text: 'Rafael pasa a 1 comida', by: 'Caja 1', day: '2026-12-11', ms: 1 }), true);
+
+// Its shift.
+await check('a caja opens its shift',
+  setDoc(doc(caja, 'cajaShifts/sNew'), { cajaId: 'k1', cajaName: 'Caja 1', status: 'open', day: '2026-12-12', openedMs: 5, log: [] }), true);
+await check('a caja finds its open shift',
+  getDocs(query(collection(caja, 'cajaShifts'), where('cajaId', '==', 'k1'), where('status', '==', 'open'))), true);
+await check('a caja reads one of its shifts', getDoc(doc(caja, 'cajaShifts/s0')), true);
+await check('a caja lists its own shifts', getDocs(query(collection(caja, 'cajaShifts'), where('cajaId', '==', 'k1'))), true);
+await check('a caja writes on its open shift what was done',
+  updateDoc(doc(caja, 'cajaShifts/s1'), { log: arrayUnion({ k: 'lock', ms: 9 }) }), true);
+await check('a caja closes its shift',
+  updateDoc(doc(caja, 'cajaShifts/s1'), { status: 'closed', closedMs: 10, totals: { collected: 420, payments: 3, clients: 1 } }), true);
+
+console.log('\n--- Cajas: the wall between a caja and the office ---------------------');
+await check('a caja cannot read the team', getDocs(collection(caja, 'staff')), false);
+await check('a caja cannot read one member of the team', getDoc(doc(caja, `staff/${KITCHEN}`)), false);
+await check('a caja cannot put itself on the team', setDoc(doc(caja, `staff/${CAJA}`), { email: CAJA, name: 'Caja' }), false);
+await check('a caja cannot read the kitchen\'s users and their PINs', getDocs(collection(caja, 'packers')), false);
+await check('a caja cannot read the cajas and their PINs', getDocs(collection(caja, 'cajas')), false);
+await check('a caja cannot read its own record in the office, where its PIN is', getDoc(doc(caja, 'cajas/k1')), false);
+await check('a caja cannot change its own record', setDoc(doc(caja, 'cajas/k1'), { pin: '0000' }, { merge: true }), false);
+await check('a caja cannot read another caja\'s key', getDoc(doc(caja, 'cajaKeys/k2')), false);
+await check('a caja cannot list the keys', getDocs(collection(caja, 'cajaKeys')), false);
+await check('a caja cannot change its key', setDoc(doc(caja, 'cajaKeys/k1'), { check: 'c'.repeat(64) }, { merge: true }), false);
+await check('a caja cannot list the computers that are cajas', getDocs(collection(caja, 'cajaAccounts')), false);
+await check('a caja cannot read another computer\'s entry', getDoc(doc(caja, `cajaAccounts/${CAJA2}`)), false);
+await check('a caja cannot make itself another caja', setDoc(doc(caja, `cajaAccounts/${CAJA}`), { cajaId: 'k2' }, { merge: true }), false);
+await check('a caja cannot make another account a caja', setDoc(doc(caja, `cajaAccounts/${OUTSIDER}`), { email: OUTSIDER, cajaId: 'k1' }), false);
+await check('a caja cannot change a price', setDoc(doc(caja, 'config/pricing'), { tiers: [] }), false);
+await check('a caja cannot change the header of the receipts', setDoc(doc(caja, 'config/business'), { name: 'Otra' }, { merge: true }), false);
+await check('a caja cannot change the libretas', setDoc(doc(caja, 'config/packing'), { lines: [] }), false);
+await check('a caja cannot list the settings', getDocs(collection(caja, 'config')), false);
+await check('a caja cannot delete a client', deleteDoc(doc(caja, 'clients/cB')), false);
+await check('a caja cannot delete a farm', deleteDoc(doc(caja, 'farms/fB')), false);
+await check('a caja cannot rewrite a receipt, its own included', updateDoc(doc(caja, 'receipts/rC1'), { amount: 1 }), false);
+await check('a caja cannot delete a receipt', deleteDoc(doc(caja, 'receipts/rC1')), false);
+await check('a caja cannot write a receipt with no caja on it',
+  setDoc(doc(caja, 'receipts/rC4'), { clientId: 'cA', amount: 50, method: 'cash', date: '2026-12-11' }), false);
+await check('a caja cannot put a payment on another caja',
+  setDoc(doc(caja, 'receipts/rC5'), { ...RECEIPT, cajaId: 'k2', cajaName: 'Caja 2', shiftId: 's2' }), false);
+await check('a caja cannot delete a programmed change', deleteDoc(doc(caja, 'scheduled/s1')), false);
+await check('a caja cannot read the movements', getDocs(collection(caja, 'movements')), false);
+await check('a caja cannot rewrite a movement', updateDoc(doc(caja, 'movements/mvC'), { text: 'nada' }), false);
+await check('a caja cannot read the conversations', getDocs(collection(caja, 'conversations')), false);
+await check('a caja cannot read a client\'s messages', getDocs(collection(caja, 'conversations/cA/messages')), false);
+await check('a caja cannot read every thread at once', getDocs(collectionGroup(caja, 'messages')), false);
+await check('a caja cannot write to a client', setDoc(doc(caja, 'conversations/cA/messages/mC'), { text: 'hola', senderRole: 'admin', senderUid: 'caja-uid' }), false);
+await check('a caja cannot read the access of the clients\' app', getDoc(doc(caja, `clientEmails/${RAFA}`)), false);
+await check('a caja cannot give an address access to a client', setDoc(doc(caja, `clientEmails/${CAJA}`), { clientId: 'cA' }), false);
+await check('a caja cannot read the morning\'s packing records', getDocs(collection(caja, 'packRuns')), false);
+await check('a caja cannot read the delivery phones', getDocs(collection(caja, 'deliveryAccounts')), false);
+await check('a caja cannot read a route', getDoc(doc(caja, 'routes/l1')), false);
+await check('a caja cannot read somebody else\'s profile', getDoc(doc(caja, 'users/admin1')), false);
+await check('a caja cannot read another caja\'s shift', getDoc(doc(caja, 'cajaShifts/s2')), false);
+await check('a caja cannot list every shift', getDocs(collection(caja, 'cajaShifts')), false);
+await check('a caja cannot list another caja\'s shifts', getDocs(query(collection(caja, 'cajaShifts'), where('cajaId', '==', 'k2'))), false);
+await check('a caja cannot open a shift for another caja',
+  setDoc(doc(caja, 'cajaShifts/sX'), { cajaId: 'k2', cajaName: 'Caja 2', status: 'open', openedMs: 5 }), false);
+await check('a caja cannot write a shift that was never open',
+  setDoc(doc(caja, 'cajaShifts/sY'), { cajaId: 'k1', cajaName: 'Caja 1', status: 'closed', openedMs: 5, closedMs: 6 }), false);
+await check('a caja cannot write on another caja\'s shift', updateDoc(doc(caja, 'cajaShifts/s2'), { log: [] }), false);
+await check('a caja cannot rewrite a shift that is closed', updateDoc(doc(caja, 'cajaShifts/s1'), { totals: { collected: 0 } }), false);
+await check('a caja cannot open a closed shift again', updateDoc(doc(caja, 'cajaShifts/s0'), { status: 'open' }), false);
+await check('a caja cannot hand its open shift to another caja', updateDoc(doc(caja, 'cajaShifts/sNew'), { cajaId: 'k2' }), false);
+await check('a caja cannot delete a shift', deleteDoc(doc(caja, 'cajaShifts/sNew')), false);
+await check('the other caja has its own shift and not this one\'s', getDoc(doc(caja2, 'cajaShifts/sNew')), false);
+await check('…and writes on its own', updateDoc(doc(caja2, 'cajaShifts/s2'), { log: arrayUnion({ k: 'lock', ms: 9 }) }), true);
+
+console.log('\n--- Cajas: the office, and everybody else ------------------------------');
+await check('the office registers a caja', setDoc(doc(admin, 'cajas/k3'), { name: 'Caja 3', pin: '1111', active: true }), true);
+await check('the office lists the cajas', getDocs(collection(admin, 'cajas')), true);
+await check('the office publishes a caja\'s key', setDoc(doc(admin, 'cajaKeys/k3'), { name: 'Caja 3', check: 'd'.repeat(64), len: 4, active: true }), true);
+await check('the office says which computer is which caja',
+  setDoc(doc(admin, 'cajaAccounts/caja.nueva123@aguilacocina.app'), { email: 'caja.nueva123@aguilacocina.app', cajaId: 'k3', cajaName: 'Caja 3' }), true);
+await check('the office lists the computers', getDocs(collection(admin, 'cajaAccounts')), true);
+await check('the office reads every shift', getDocs(collection(admin, 'cajaShifts')), true);
+await check('the office closes a shift somebody left open',
+  updateDoc(doc(admin, 'cajaShifts/s2'), { status: 'closed', closedMs: 20, closedBy: 'office' }), true);
+await check('the office cannot delete a shift either', deleteDoc(doc(admin, 'cajaShifts/s0')), false);
+await check('the office removes a caja', deleteDoc(doc(admin, 'cajas/k3')), true);
+await check('the office still takes a payment with no caja on it',
+  setDoc(doc(admin, 'receipts/rOffice'), { clientId: 'cA', amount: 10, method: 'cash', date: '2026-12-11' }), true);
+
+await check('a client cannot read the cajas', getDocs(collection(rafa, 'cajas')), false);
+await check('a client cannot read a caja\'s key', getDoc(doc(rafa, 'cajaKeys/k1')), false);
+await check('a client cannot read a shift', getDoc(doc(rafa, 'cajaShifts/s0')), false);
+await check('a client cannot read which computers are cajas', getDoc(doc(rafa, `cajaAccounts/${CAJA}`)), false);
+await check('a client cannot write a receipt by naming a caja', setDoc(doc(rafa, 'receipts/rR'), RECEIPT), false);
+await check('a delivery phone cannot read a caja\'s key', getDoc(doc(phone2, 'cajaKeys/k1')), false);
+await check('a delivery phone cannot read a shift', getDoc(doc(phone2, 'cajaShifts/s0')), false);
+await check('a delivery phone still cannot read a client', getDoc(doc(phone2, 'clients/cA')), false);
+await check('a caja cannot do a delivery phone\'s work', updateDoc(doc(caja, 'deliveryDays/2026-12-08_l1'), { done: {} }), false);
+await check('an account on no list cannot read a caja\'s key', getDoc(doc(outsider, 'cajaKeys/k1')), false);
+await check('an account on no list cannot make itself a caja',
+  setDoc(doc(outsider, `cajaAccounts/${OUTSIDER}`), { email: OUTSIDER, cajaId: 'k1' }), false);
+await check('an account on no list cannot open a shift',
+  setDoc(doc(outsider, 'cajaShifts/sO'), { cajaId: 'k1', status: 'open', openedMs: 1 }), false);
+await check('an account on no list cannot write a receipt by naming a caja', setDoc(doc(outsider, 'receipts/rO'), RECEIPT), false);
+await check('an entry with no caja on it opens nothing',
+  (async () => {
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `cajaAccounts/${OUTSIDER}`), { email: OUTSIDER }));
+    return setDoc(doc(outsider, 'receipts/rO2'), { ...RECEIPT, cajaId: '' });
+  })(), false);
+await check('anon cannot read a caja\'s key', getDoc(doc(anon, 'cajaKeys/k1')), false);
+await check('anon cannot read a shift', getDoc(doc(anon, 'cajaShifts/s0')), false);
+
+// Cutting a computer off is one delete, and it is immediate.
+await check('the office cuts a computer off', deleteDoc(doc(admin, `cajaAccounts/${CAJA}`)), true);
+await check('a computer that was cut off no longer lists the clients', getDocs(collection(caja, 'clients')), false);
+await check('a computer that was cut off no longer takes a payment', setDoc(doc(caja, 'receipts/rC9'), RECEIPT), false);
+await check('a computer that was cut off no longer reads its key', getDoc(doc(caja, 'cajaKeys/k1')), false);
+await check('a computer that was cut off no longer writes on its shift', updateDoc(doc(caja, 'cajaShifts/sNew'), { log: [] }), false);
+await check('…and still learns that it is nobody', getDoc(doc(caja, `cajaAccounts/${CAJA}`)), true);
 
 console.log('\n--- The first administrator ------------------------------------');
 

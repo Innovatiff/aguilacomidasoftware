@@ -25,7 +25,8 @@ import {
 } from './label.js';
 import { money } from '../lib/format.js';
 import { paymentMethodMeta } from '../lib/model.js';
-import { parseDay, monthName } from '../lib/dates.js';
+import { parseDay, monthName, dayKey } from '../lib/dates.js';
+import { lasted, msOf } from '../lib/caja.js';
 import { t, tx } from '../lib/i18n.js';
 import { toDate } from '../firebase.js';
 
@@ -144,6 +145,124 @@ function stampDay(key) {
 function clock(date) {
   const p = (n) => String(n).padStart(2, '0');
   return `${p(date.getHours())}:${p(date.getMinutes())}`;
+}
+
+/* --- A caja's shift ----------------------------------------------------------- */
+
+/**
+ * The slip a caja prints when its shift closes: the corte.
+ *
+ * On the same roll as the receipts, because that is the printer a caja has.
+ * Top to bottom it answers what whoever takes the drawer asks, in the order
+ * they ask it: whose shift, how much came in and how, from how many people,
+ * what should be in the drawer — and then every payment, so a figure that
+ * looks wrong can be followed down to the receipt behind it.
+ *
+ * @param {object} shift   the shift as stored (`cajaName`, `closedBy`, …)
+ * @param {object} report  `shiftReport(shift, receipts)` — js/lib/caja.js
+ * @param {object} options
+ * @param {object} options.business  header details from `config/business`
+ * @param {boolean} [options.copy]   mark it as a reprint
+ */
+export function shiftSheet(shift, report, { business, copy = false } = {}) {
+  const opened = report.openedMs ? new Date(report.openedMs) : null;
+  const closed = report.closedMs ? new Date(report.closedMs) : null;
+  const upper = (text) => String(text || '').toUpperCase();
+  const count = (n) => String(n);
+  const letter = (method) => upper(paymentMethodMeta(method).label).slice(0, 3);
+
+  return h('div.rcp.rcp--shift',
+    h('div.rcp__name', business.name),
+    rule(),
+    h('div.rcp__title', t('CORTE DE CAJA')),
+    report.open ? mid(t('- TURNO ABIERTO -')) : null,
+    copy ? mid(t('- COPIA -')) : null,
+    rule(),
+
+    /* Whose shift, and when. */
+    h('div.rcp__who', shift.cajaName || '—'),
+    opened ? line(t('FECHA: {date}', { date: stampDay(dayKey(opened)) })) : null,
+    line([
+      opened ? t('ABRIO: {time}', { time: clock(opened) }) : '',
+      closed ? t('CERRO: {time}', { time: clock(closed) }) : '',
+    ].filter(Boolean).join('   ')),
+    // A shift that ran past midnight says which day it closed on.
+    closed && opened && dayKey(closed) !== dayKey(opened)
+      ? line(t('CERRO EL {date}', { date: stampDay(dayKey(closed)) })) : null,
+    line(t('DURACION: {time}', { time: lasted(report.lastsMs) })),
+    shift.closedBy === 'office'
+      ? line(t('CERRADO DESDE LA OFICINA{by}', { by: shift.closedByName ? `: ${shift.closedByName}` : '' }))
+      : null,
+
+    rule(),
+
+    /* What came in, and how. */
+    pair(t('COBRADO'), money(report.collected), '.rcp__pair--total'),
+    report.byMethod.map((one) => pair(
+      `${upper(paymentMethodMeta(one.method).label)} (${one.count})`, money(one.amount))),
+
+    rule(),
+
+    /* From how many people. */
+    pair(t('PAGOS'), count(report.payments)),
+    pair(t('CLIENTES QUE PAGARON'), count(report.clients), '.rcp__pair--total'),
+    report.cancelled
+      ? pair(t('PAGOS CANCELADOS ({count})', { count: report.cancelled }), `-${money(report.cancelledAmount)}`)
+      : null,
+    report.held ? pair(t('PAGOS POR REVISAR'), count(report.held)) : null,
+
+    rule(),
+
+    /* The drawer. */
+    line(t('EFECTIVO EN CAJA')),
+    report.float != null ? pair(t('FONDO INICIAL'), money(report.float)) : null,
+    pair(t('EFECTIVO COBRADO'), money(report.cash)),
+    pair(t('DEBE HABER'), money(report.expected), '.rcp__pair--total'),
+    report.counted != null ? pair(t('SE CONTO'), money(report.counted)) : null,
+    report.counted != null
+      ? (Math.abs(report.difference) < 0.005
+        ? h('div.rcp__ok', t('CUADRA'))
+        : pair(report.difference < 0 ? t('FALTAN') : t('SOBRAN'), money(Math.abs(report.difference)), '.rcp__pair--total'))
+      : null,
+
+    /* Every payment, in the order it came in. */
+    report.rows.length ? [
+      rule(),
+      line(t('PAGOS DEL TURNO')),
+      report.rows.map((row) => h('div.rcp__item',
+        line(`${clock(new Date(msOf(row.at) || report.openedMs))} ${row.folio || ''}`),
+        pair(` ${upper(row.clientName || '—')}`,
+          row.cancelled ? t('CANCELADO') : `${money(row.amount)} ${letter(row.method)}`))),
+    ] : [rule(), mid(t('SIN PAGOS EN ESTE TURNO'))],
+
+    /* Everything else that was done at this caja. */
+    report.actions.length ? [
+      rule(),
+      line(t('OTROS MOVIMIENTOS ({count})', { count: report.actions.length })),
+      report.actions.map((one) => h('div.rcp__item',
+        line(`${clock(new Date(one.ms))} ${upper(tx(one.what))}`),
+        one.who ? line(` ${tx(one.who)}`) : null)),
+    ] : null,
+
+    report.breaks
+      ? [rule(), line(t('BLOQUEOS: {count} ({time})', { count: report.breaks, time: lasted(report.breakMs) }))]
+      : null,
+
+    rule(),
+    h('div.rcp__sign', t('ENTREGA')),
+    h('div.rcp__sign', t('RECIBE')),
+    h('div.rcp__tail', ' '));
+}
+
+/**
+ * Prints a shift's corte: one slip, its own print job, in line behind any
+ * receipt that is still coming out.
+ */
+export function printShift(shift, report, options = {}) {
+  return slipBySlip([() => {
+    paper('receipt');
+    mount(printRoot(), h('div.rcp__copy', shiftSheet(shift, report, options)));
+  }]);
 }
 
 /* --- Sending it to the printer ---------------------------------------------- */

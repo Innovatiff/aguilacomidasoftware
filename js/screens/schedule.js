@@ -35,6 +35,7 @@ import {
 } from '../lib/dates.js';
 import { toDate, errorText } from '../firebase.js';
 import { t, tx } from '../lib/i18n.js';
+import { caja } from '../lib/mode.js';
 
 const author = () => ({ uid: session.uid, name: session.displayName });
 
@@ -106,6 +107,9 @@ export function renderSchedule() {
       title: t('Programador'),
       subtitle: t('Cambios que se hacen solos en su día'),
       tab: 'programador',
+      // On a caja there is no rail to leave by: the chevron goes back to the
+      // counter, which is the only other place there is.
+      backTo: caja() ? '/rapido' : undefined,
       body: body(),
     });
   }
@@ -237,7 +241,8 @@ export function renderSchedule() {
             variant: 'soft', block: true, icon: 'check', onClick: () => close('close'),
           })
           : null,
-        set.clientId
+        // A client's file is the office's; a caja has no such screen.
+        set.clientId && !caja()
           ? button(t('Ver su ficha'), { variant: 'ghost', block: true, icon: 'users', onClick: () => close('client') })
           : null),
     });

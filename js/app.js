@@ -38,6 +38,9 @@ import { renderChat } from './screens/chat.js';
 import { renderSettings } from './screens/settings.js';
 import { renderSchedule } from './screens/schedule.js';
 import { renderDelivery, renderDeliveryRoute } from './screens/delivery.js';
+import { renderCajas } from './screens/cajas.js';
+import { cajaAccountOf } from './data/cajas.js';
+import { isCajaEmail } from './lib/caja.js';
 import { emptyState, button } from './ui/kit.js';
 import { kitchen } from './lib/mode.js';
 import { seatedPacker } from './data/packing.js';
@@ -68,6 +71,8 @@ const TABS = [
   { id: 'programador', path: '/programador', label: t('Programador'), icon: 'clock' },
   // The delivery app's office: its phones, who delivers, the routes, today.
   { id: 'delivery', path: '/entregas', label: t('Entregas'), icon: 'truck' },
+  // The store's tills: their PINs, their computers, their cortes.
+  { id: 'cajas', path: '/cajas', label: t('Cajas'), icon: 'cash' },
 ];
 
 const host = $('#app');
@@ -92,10 +97,39 @@ watchSession(() => {
   }
   if (session.isAdmin) return enter('app');
 
+  // One of the store's cajas: a computer's account, and this is not its page.
+  if (isCajaEmail(session.email)) {
+    sendToCaja(session.user);
+    return undefined;
+  }
+
   // Signed in, but this address is not on the team. The holding screen decides
   // whether that means "claim the first seat" or "ask to be added".
   return enter('pending');
 });
+
+/**
+ * A caja that opened the office's address goes back to its own.
+ *
+ * Its account opens nothing here — the database sees to that — so what it
+ * would get is a screen saying so; sending it home is kinder and leaves no
+ * doubt about where a caja lives. One the office has since cut off is nobody:
+ * its account is signed out, and what is left is the ordinary sign-in, which
+ * is how that computer becomes an office computer again.
+ */
+let sendingToCaja = false;
+async function sendToCaja(user) {
+  if (sendingToCaja) return;
+  sendingToCaja = true;
+  const found = await cajaAccountOf(session.email);
+  sendingToCaja = false;
+  if (session.user?.uid !== user?.uid) return;
+  if (found.state === 'no' || found.state === 'refused') {
+    await signOutNow().catch(() => {});
+    return;
+  }
+  location.replace('./caja.html');
+}
 
 function showNoAccess() {
   clearShell(host);
@@ -241,6 +275,9 @@ function registerRoutes() {
   // (entregas.html); this is where it is set up and watched.
   register('/entregas', renderDelivery);
   register('/entregas/ruta/:id', renderDeliveryRoute);
+  // The store's cajas, from the office. The cajas' own app is another page
+  // (caja.html); this is where they are registered and their cortes read.
+  register('/cajas', renderCajas);
 
   setNotFound(() => {
     screen({

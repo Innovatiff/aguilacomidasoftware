@@ -19,6 +19,13 @@ import {
 import { t } from '../lib/i18n.js';
 
 const state = { user: null, staff: null, profile: null, ready: false };
+/**
+ * The name this page works under, when it is not a person's account: one of
+ * the store's cajas signs in as a computer, and what it does is written down
+ * as that caja's ("Caja 1"), not as an address nobody would recognise.
+ */
+let alias = '';
+export const setAlias = (name) => { alias = String(name || '').trim(); };
 const listeners = new Set();
 let stopStaff = null;
 let stopProfile = null;
@@ -40,7 +47,8 @@ export const session = {
    */
   get kitchenOnly() { return state.staff?.role === 'cocina'; },
   get displayName() {
-    return state.profile?.name || state.staff?.name || state.user?.displayName || state.user?.email || '';
+    return alias
+      || state.profile?.name || state.staff?.name || state.user?.displayName || state.user?.email || '';
   },
 };
 

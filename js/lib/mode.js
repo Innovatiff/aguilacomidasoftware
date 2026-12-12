@@ -1,11 +1,18 @@
 /**
  * Which door the app was opened through.
  *
- * There are two, and they run exactly the same code:
+ * There are two that run exactly the same code:
  *
  *   index.html    the panel — the office, the counter, the manager's phone.
  *   empaque.html  the kitchen — installed on the two computers where the food
  *                 is packed, and on nothing else.
+ *
+ * And a third that runs only a part of it:
+ *
+ *   caja.html     one of the store's cajas — the counter's screen (Acción
+ *                 rápida) and nothing of the office, behind the caja's PIN.
+ *                 Its own entry (js/caja/main.js): the panel's screens are not
+ *                 loaded there at all.
  *
  * The kitchen door opens on the keypad, has no panel navigation at all, and
  * puts Empacar at the top of the menu. Everything else is identical, because
@@ -20,3 +27,6 @@
 
 /** True when this page is one of the kitchen's packing computers. */
 export const kitchen = () => document.body?.dataset.mode === 'kitchen';
+
+/** True when this page is one of the store's cajas. */
+export const caja = () => document.body?.dataset.mode === 'caja';

@@ -754,6 +754,22 @@ export async function takePayment(params, author) {
   }
 }
 
+/**
+ * Which till took it.
+ *
+ * One of the store's cajas says so on every receipt it writes — the caja, and
+ * the shift it was open on — and the database checks the name against that
+ * computer's own account (firestore.rules). It is what a shift's report is
+ * added up from. A payment taken in the office carries none.
+ */
+const tillOf = (source) => (source?.cajaId
+  ? {
+      cajaId: String(source.cajaId),
+      cajaName: String(source.cajaName || ''),
+      shiftId: String(source.shiftId || ''),
+    }
+  : {});
+
 /** The payment, spread over what they owe and what they are eating now. */
 async function applyPayment({
   client, pricing, total, day, receiptRef, method, reference, note, setCycle = false,
@@ -947,6 +963,7 @@ async function applyPayment({
         : {}),
       takenByName: author?.name || '',
       takenByUid: author?.uid || null,
+      ...tillOf(author?.till),
       folio: folioFor(receiptRef.id, day),
       at: serverTimestamp(),
     };
@@ -1014,6 +1031,7 @@ async function keepPayment({
     heldWhy: String(error?.code || error?.message || error || '').slice(0, 300),
     takenByName: author?.name || '',
     takenByUid: author?.uid || null,
+    ...tillOf(author?.till),
     folio: folioFor(receiptRef.id, day),
     at: serverTimestamp(),
   };
@@ -1276,6 +1294,9 @@ export async function voidReceipt(receipt, author, { date = '', note = '' } = {}
       reversalOfFolio: receipt.folio || '',
       takenByName: author?.name || '',
       takenByUid: author?.uid || null,
+      // The till and the shift of the payment it cancels: that shift's report
+      // is where a cancelled payment has to stop counting.
+      ...tillOf(receipt),
       folio: folioFor(folioId, day),
       at: serverTimestamp(),
     };
@@ -1333,7 +1354,9 @@ export async function spreadHeld(receipt, client, pricing, author) {
     reference: receipt.reference || '',
     note: [`Repartido del recibo ${receipt.folio || receipt.id}.`, receipt.note].filter(Boolean).join(' '),
     date: day,
-  }, author);
+    // Taken again as what it was: a payment a caja took stays on that caja's
+    // shift — its cash is in that drawer — whoever spreads it afterwards.
+  }, receipt.cajaId ? { ...author, till: tillOf(receipt) } : author);
 }
 
 /**

@@ -27,6 +27,14 @@ import { store, billingFor, farmById } from '../data/store.js';
 import { scheduleSet, registerFuture } from '../data/schedule.js';
 import { emptyClient, tagsInUse } from '../data/clients.js';
 import { KINDS, changeWords } from '../lib/schedule.js';
+import { caja } from '../lib/mode.js';
+import { station, noteStation } from '../data/station.js';
+
+/** The counter's tile each kind of change is the "later" of (js/lib/caja.js). */
+const TILE_OF = {
+  meals: 'meals', days: 'week', diet: 'diet', status: 'status', start: 'newClient',
+  farm: 'newFarm', place: 'newPlace', charge: 'debt', balance: 'balance',
+};
 import { PAYMENT_METHODS, paymentMethodMeta, clientStatusMeta } from '../lib/model.js';
 import {
   today, addDays, daysBetween, formatDay, formatDayLong, capitalize,
@@ -34,7 +42,7 @@ import {
 import { money, plural, fold } from '../lib/format.js';
 import { tierFor } from '../lib/pricing.js';
 import { kitchenSpelling } from '../lib/diet.js';
-import { t } from '../lib/i18n.js';
+import { t, inSpanish } from '../lib/i18n.js';
 
 const balanceOf = (client) => billingFor(client)?.balance || 0;
 const where = (client) => [client?.farmName, client?.locationName].filter(Boolean).join(' · ');
@@ -81,12 +89,24 @@ export function openScheduleFlow({ client = null, author, onClose } = {}) {
       ].filter(Boolean);
     },
     commit: (s) => commit(s, author),
-    done: (s) => ({
-      what: t('Programado'),
-      who: `${s.kind === 'start' ? s.name.trim() : s.client?.name || s.name || ''} · `
-        + `${capitalize(dayWords(s.on))}`,
-      note: t('Lo aplica solo la primera computadora que se abra ese día. Está en el Programador, donde se puede cancelar antes.'),
-    }),
+    done: (s) => {
+      const who = (said) => `${s.kind === 'start' ? s.name.trim() : s.client?.name || s.name || ''} · `
+        + `${capitalize(said(s.on))}`;
+      // Left at one of the store's cajas: it is something that caja did on
+      // this shift, and its report says so — in Spanish, as all it keeps.
+      if (caja()) {
+        noteStation({
+          k: 'schedule',
+          what: 'Programador',
+          who: inSpanish(() => `${KINDS[s.kind]?.label || ''} · ${who(dayWords)}`),
+        });
+      }
+      return {
+        what: t('Programado'),
+        who: who(dayWords),
+        note: t('Lo aplica solo la primera computadora que se abra ese día. Está en el Programador, donde se puede cancelar antes.'),
+      };
+    },
     onExit: () => onClose?.(),
   });
 
@@ -111,6 +131,9 @@ export function openScheduleFlow({ client = null, author, onClose } = {}) {
         advance: api.next,
         options: Object.entries(KINDS)
           .filter(([, meta]) => !preset || meta.client)
+          // On a caja: what the office switched off on its screen cannot be
+          // left for another day either.
+          .filter(([value]) => !caja() || !TILE_OF[value] || station.can(TILE_OF[value]))
           .map(([value, meta]) => ({ value, label: meta.label, sub: meta.sub, icon: meta.icon })),
       })),
     };

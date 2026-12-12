@@ -1362,3 +1362,37 @@ button.rmenu__item:disabled { opacity: .55; cursor: default; }
 }
 .dv-more[open] > summary { margin-bottom: var(--s2); }
 .dv-recorded { gap: var(--s3); flex-wrap: wrap; }
+
+/* ==========================================================================
+   Cajas, from the office (js/screens/cajas.js)
+   ========================================================================== */
+
+/* A PIN, set like a number on a keypad: wide apart and easy to read back. */
+.cj-pin { font-family: var(--font-num); font-weight: 700; letter-spacing: .22em; font-size: var(--fs-md); }
+.cj-total { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.cj-total strong { font-family: var(--font-num); font-size: var(--fs-md); }
+
+/* A shift's two lists: its payments, and everything else that was done. */
+.shiftlists { display: grid; gap: var(--s4); }
+.shiftlist__h {
+  margin: 0 0 var(--s2);
+  font-size: var(--fs-xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-soft);
+}
+.shiftlist__none { margin: 0; font-size: var(--fs-sm); color: var(--text-soft); }
+.shiftrow {
+  display: grid; grid-template-columns: 5.5em minmax(0, 1fr) auto; gap: var(--s3); align-items: baseline;
+  width: 100%; padding: 10px 0;
+  font: inherit; text-align: left; color: inherit;
+  background: none; border: 0; border-top: 1px solid var(--border);
+}
+.shiftlist > .shiftrow:first-of-type { border-top: 0; }
+button.shiftrow { cursor: pointer; }
+button.shiftrow:hover { background: var(--ink-50); }
+.shiftrow__t { font-family: var(--font-num); font-size: var(--fs-sm); color: var(--text-soft); white-space: nowrap; }
+.shiftrow__who { min-width: 0; display: flex; flex-direction: column; }
+.shiftrow__who strong { font-weight: 650; overflow-wrap: anywhere; }
+.shiftrow__who em { font-style: normal; font-size: var(--fs-sm); color: var(--text-soft); overflow-wrap: anywhere; }
+.shiftrow__v { font-family: var(--font-num); font-weight: 700; white-space: nowrap; }
+.shiftrow.is-void .shiftrow__who strong { text-decoration: line-through; color: var(--text-soft); }
+.shiftrow.is-void .shiftrow__v { color: var(--bad-600, #b91c1c); font-weight: 600; }

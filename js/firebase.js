@@ -20,7 +20,8 @@ import {
   addDoc, updateDoc, deleteDoc, onSnapshot, query, where, orderBy, limit,
   startAfter, serverTimestamp, Timestamp, increment, arrayUnion, arrayRemove,
   writeBatch, runTransaction, initializeFirestore, deleteField, FieldPath,
-  persistentLocalCache, persistentMultipleTabManager,
+  persistentLocalCache, persistentMultipleTabManager, memoryLocalCache,
+  terminate, clearIndexedDbPersistence, waitForPendingWrites,
 } from 'https://www.gstatic.com/firebasejs/12.17.1/firebase-firestore.js';
 import { t } from './lib/i18n.js';
 
@@ -100,6 +101,57 @@ export async function createAccount(email, password) {
     return made.user.uid;
   } finally {
     deleteApp(aside).catch(() => {});
+  }
+}
+
+/**
+ * A second connection to the project that leaves nothing on this computer.
+ *
+ * Its sign-in is kept in memory only, and so is everything it reads: close
+ * the page and both are gone, and neither was ever written to this
+ * computer's disk. It is how the manager says which caja a computer is —
+ * with her own account, on a machine that must not keep her account, nor the
+ * list of cajas with their PINs that she is shown there.
+ *
+ * @returns {{ auth: object, db: object, close: Function }}
+ */
+export function openAside() {
+  const aside = initializeApp(firebaseConfig, `aside-${Date.now()}`);
+  const asideAuth = initializeAuth(aside, { persistence: inMemoryPersistence });
+  const asideDb = initializeFirestore(aside, { ignoreUndefinedProperties: true, localCache: memoryLocalCache() });
+  return {
+    auth: asideAuth,
+    db: asideDb,
+    close: async () => {
+      await signOut(asideAuth).catch(() => {});
+      await deleteApp(aside).catch(() => {});
+    },
+  };
+}
+
+/**
+ * Empties what this computer has kept of the database.
+ *
+ * A computer that ran the office before it became a caja has the office's
+ * data saved on it — the browser keeps what was read, to work without
+ * internet — and a caja's account must not be handed a disk full of what it
+ * may not read. Whatever was still waiting to go up is given a moment first.
+ *
+ * The connection is closed for good by this: **the page has to be reloaded
+ * straight after**. With the same site open in another window the browser
+ * will not let go of the data, and this answers false; nothing is broken by
+ * that, it is only not emptied.
+ */
+export async function forgetLocalData() {
+  try {
+    await Promise.race([waitForPendingWrites(db), new Promise((resolve) => { setTimeout(resolve, 3000); })]);
+  } catch { /* nothing waiting that can be sent */ }
+  try {
+    await terminate(db);
+    await clearIndexedDbPersistence(db);
+    return true;
+  } catch {
+    return false;
   }
 }
 

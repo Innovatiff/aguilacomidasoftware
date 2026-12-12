@@ -14,7 +14,7 @@
  */
 
 import {
-  db, doc, collection, getDoc, onSnapshot, query, where, orderBy,
+  db, doc, collection, getDoc, getDocs, onSnapshot, query, where, orderBy,
   limit as qLimit, docData, listData,
 } from '../firebase.js';
 
@@ -35,6 +35,19 @@ export function watchClientReceipts(clientId, onData, onError, count = 30) {
     (snap) => onData(listData(snap)),
     onError,
   );
+}
+
+/**
+ * Everything one person has paid, newest first, read once.
+ *
+ * For the counter's «Historial de pagos»: somebody asking "¿cuándo pagué?"
+ * is answered and gone, so nothing is left listening. Asked for by the
+ * person alone and put in order here — a few dozen receipts at most — so it
+ * needs no index of its own to exist in the database.
+ */
+export async function clientReceipts(clientId) {
+  const snap = await getDocs(query(receiptsRef(), where('clientId', '==', clientId)));
+  return listData(snap).sort(byTimeDesc);
 }
 
 /**

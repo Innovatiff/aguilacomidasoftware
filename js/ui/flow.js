@@ -41,6 +41,9 @@ import { t } from '../lib/i18n.js';
  * @property {Function} [ready]  (state) => boolean — enables Siguiente
  * @property {string}   [next]   label override for the forward button
  * @property {boolean}  [last]   this is the confirmation; Siguiente commits
+ * @property {boolean}  [leaves] the end of an action that only shows something
+ *   (somebody's payments): the forward button reads «Listo» and walks out,
+ *   with nothing to save and no "done" screen to press through
  */
 
 /**
@@ -51,7 +54,7 @@ import { t } from '../lib/i18n.js';
  * @param {Function} config.steps   (state) => Step[]  — recomputed as state grows
  * @param {object} [config.state]   seed state
  * @param {Function} config.commit  async (state) => result
- * @param {Function} config.done    (state, result) => { what, who, note, extra }
+ * @param {Function} config.done    (state, result) => { what, who, note, extra, next }
  * @param {Function} config.onExit  called when the operator leaves
  */
 /** How long a confirmation is on screen before it can be confirmed, in ms. */
@@ -67,6 +70,19 @@ const CONFIRM_AFTER = 350;
  * second, and the slide changes 130 ms into that.
  */
 const SETTLE = 350;
+
+/**
+ * Every action open right now.
+ *
+ * An action hangs on the document, not on the screen under it, so whatever
+ * has to clear the screen — a caja being locked — closes them from here.
+ * Nothing in an action is written before its last step, so closing one is
+ * always safe.
+ */
+const openFlows = new Set();
+export function closeFlows() {
+  for (const close of [...openFlows]) close();
+}
 
 export function runFlow({ title, steps, state = {}, subject, commit, done, onExit }) {
   const model = { ...state };
@@ -194,11 +210,12 @@ export function runFlow({ title, steps, state = {}, subject, commit, done, onExi
     paintSubject();
     const ok = step.ready ? !!step.ready(model) : true;
 
+    const closes = step.last || step.leaves;
     mount(nextBtn,
-      step.last ? icon('check') : null,
-      h('span', step.next || (step.last ? t('Confirmar') : t('Siguiente'))),
-      step.last ? null : icon('chevronR'));
-    nextBtn.className = `posbtn ${step.last ? 'posbtn--done' : 'posbtn--go'}`;
+      closes ? icon('check') : null,
+      h('span', step.next || (step.leaves ? t('Listo') : step.last ? t('Confirmar') : t('Siguiente'))),
+      closes ? null : icon('chevronR'));
+    nextBtn.className = `posbtn ${closes ? 'posbtn--done' : 'posbtn--go'}`;
     nextBtn.disabled = busy || !ok;
   }
 
@@ -238,6 +255,9 @@ export function runFlow({ title, steps, state = {}, subject, commit, done, onExi
     // the tap, so a double tap asked for two steps — and the second question,
     // which usually has an answer already lit, was skipped unseen.
     if (Date.now() - movedAt < CONFIRM_AFTER) return;
+
+    // Nothing to save: it was something to look at, and this is the way out.
+    if (step.leaves) { leave(); return; }
 
     if (!step.last) {
       direction = 'next';
@@ -281,13 +301,18 @@ export function runFlow({ title, steps, state = {}, subject, commit, done, onExi
       finished.note ? h('div.posnote.posnote--ok', icon('info'), h('div', finished.note)) : null));
 
     backBtn.hidden = true;
-    mount(nextBtn, icon('check'), h('span', t('Listo — hacer otra cosa')));
+    // The way on, in the action's own words when "something else" is not what
+    // comes next — a shift that has just been closed has nothing else.
+    mount(nextBtn, icon('check'), h('span', finished.next || t('Listo — hacer otra cosa')));
     nextBtn.className = 'posbtn posbtn--done';
     nextBtn.disabled = false;
     nextBtn.focus({ preventScroll: true });
   }
 
   function leave() {
+    // Once. Closed from outside and by its own button in the same instant, it
+    // would tell whoever opened it that it ended twice.
+    if (!openFlows.delete(leave)) return;
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('hashchange', leave);
     panel.remove();
@@ -325,6 +350,7 @@ export function runFlow({ title, steps, state = {}, subject, commit, done, onExi
    */
   window.addEventListener('hashchange', leave);
 
+  openFlows.add(leave);
   document.body.append(panel);
   draw();
 

@@ -12,7 +12,7 @@
  * Bump VERSION when the shell list changes; `activate` drops every older cache.
  */
 
-const VERSION = 'aguila-panel-v9';
+const VERSION = 'aguila-panel-v10';
 
 /*
  * Everything the delivery app is made of, kept from the first time the phone
@@ -59,6 +59,7 @@ const ENTREGAS = [
   './js/firebase.js',
   './js/lib/billing.js',
   './js/lib/board.js',
+  './js/lib/caja.js',
   './js/lib/dates.js',
   './js/lib/diet.js',
   './js/lib/dom.js',
@@ -93,9 +94,11 @@ const SHELL = [
   './index.html',
   './empaque.html',
   './entregas.html',
+  './caja.html',
   './manifest.webmanifest',
   './empaque.webmanifest',
   './entregas.webmanifest',
+  './caja.webmanifest',
   './css/tokens.css',
   './css/base.css',
   './css/components.css',
@@ -110,21 +113,26 @@ const SHELL = [
   './assets/empaque-180.png',
   './assets/entregas.svg',
   './assets/entregas-180.png',
+  './assets/caja.svg',
+  './assets/caja-180.png',
   './js/app.js',
+  './js/caja/main.js',
   ...ENTREGAS,
 ];
 
 /**
  * Which document answers a navigation nothing else could.
  *
- * There are three entry points and they are not interchangeable: falling back
+ * There are four entry points and they are not interchangeable: falling back
  * to the panel would drop a kitchen computer, offline, into the manager's app
- * with a rail full of screens it is not supposed to have — and a delivery
- * phone, on a farm road with no signal, onto a sign-in page for an app its
- * account cannot open.
+ * with a rail full of screens it is not supposed to have — a delivery phone,
+ * on a farm road with no signal, onto a sign-in page for an app its account
+ * cannot open — and one of the store's cajas onto the office it exists to be
+ * kept out of.
  */
 const shellFor = (pathname) => {
   if (pathname.includes('entregas')) return './entregas.html';
+  if (pathname.includes('caja')) return './caja.html';
   return pathname.includes('empaque') ? './empaque.html' : './index.html';
 };
 

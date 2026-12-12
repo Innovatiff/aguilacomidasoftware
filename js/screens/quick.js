@@ -38,7 +38,7 @@ import {
 import {
   takePayment, addCharge, adjustBalance, billsOf, payableRows, aheadRows, nothingOwedYet,
 } from '../data/invoices.js';
-import { watchReceiptsOn, totalOf, cancelledIds } from '../data/receipts.js';
+import { watchReceiptsOn, clientReceipts, totalOf, cancelledIds } from '../data/receipts.js';
 import { printReceipt } from '../ui/print.js';
 import {
   periodOf, payDayAfter, payDayOnOrBefore, cycleFromPayment, isPayDay,
@@ -47,9 +47,13 @@ import {
 import { payDaysWords } from '../lib/billing-words.js';
 import { periodCharge, tierFor } from '../lib/pricing.js';
 import { money, plural } from '../lib/format.js';
-import { t, tx } from '../lib/i18n.js';
+import { t, tx, inSpanish } from '../lib/i18n.js';
 import { langSwitch } from '../ui/lang.js';
-import { kitchen } from '../lib/mode.js';
+import { kitchen, caja } from '../lib/mode.js';
+import {
+  station, stationStamp, watchStation, lockStation, closeStation, noteStation,
+} from '../data/station.js';
+import { CAJA_ACTIONS } from '../lib/caja.js';
 import {
   seatedPacker, sitDown, watchPackers, watchPacking, savePacking,
 } from '../data/packing.js';
@@ -73,7 +77,7 @@ import {
 import { paymentMethodMeta } from '../lib/model.js';
 import { versionShort } from '../version.js';
 import {
-  today, addDays, formatDay, formatDayLong, weekdayName, capitalize, WEEKDAYS_SHORT,
+  today, addDays, formatDay, formatDayLong, formatTime, weekdayName, capitalize, WEEKDAYS_SHORT,
 } from '../lib/dates.js';
 
 /**
@@ -99,11 +103,19 @@ const wideEnough = () => window.innerWidth >= POS_MIN_WIDTH;
  * under the same account, so the account's name says nothing — the person who
  * typed their PIN does, and theirs is the name that goes on the farm they
  * registered or the client they put on pause.
+ *
+ * On one of the store's cajas it is the caja's name (the session carries it),
+ * and a payment also says which caja and which shift took it (`till`): that
+ * is what the shift's report is added up from.
  */
 const author = () => {
   const person = kitchen() ? seatedPacker() : null;
-  return { uid: session.uid, name: person?.name || session.displayName };
+  const till = caja() ? stationStamp() : null;
+  return { uid: session.uid, name: person?.name || session.displayName, ...(till ? { till } : {}) };
 };
+
+/** What each of a caja's actions is called in its journal: the tile's name. */
+const ACTION_WORDS = Object.fromEntries(CAJA_ACTIONS.map((one) => [one.key, one.label]));
 const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const owedBy = (client) => billingFor(client)?.balance || 0;
 
@@ -128,9 +140,23 @@ export function renderQuick() {
   const openedOn = today();
   let closed = false;
 
-  const stopTill = kitchen()
+  // On a caja the till is its shift's, not the day's: two cajas each close on
+  // what went into their own drawer. The caja's page already follows those
+  // receipts (js/caja/main.js), so they are read from the station.
+  const stopTill = kitchen() || caja()
     ? null
     : watchReceiptsOn(openedOn, (rows) => { takings = rows; paintTiles(); }, () => {});
+  const stopStation = caja()
+    ? watchStation(() => {
+      takings = station.takings;
+      if (panel && !document.querySelector('.pos--flow')) paintTiles();
+    })
+    : null;
+  if (caja()) takings = station.takings;
+
+  // Which tile was pressed, for the caja's journal: set by the tile, read by
+  // the action it starts.
+  let acting = '';
 
   /*
    * Who is sitting at the kitchen computer, and what they are allowed — read
@@ -213,6 +239,18 @@ export function renderQuick() {
   function apply() {
     if (wideEnough()) { mountPos(); return; }
     unmountPos();
+    // A caja has nowhere else to go: it says what is wrong and waits.
+    if (caja()) {
+      screen({
+        title: t('Caja'),
+        body: h('div.page__inner', emptyState({
+          icon: 'bolt',
+          title: t('La ventana es muy angosta'),
+          text: t('La caja necesita una ventana ancha: botones grandes y un teclado numérico. Agranda esta ventana para seguir.'),
+        })),
+      });
+      return;
+    }
     screen({
       title: kitchen() ? t('Empaque') : t('Acción rápida'),
       backTo: kitchen() ? '/empaque' : '/',
@@ -235,18 +273,22 @@ export function renderQuick() {
   function mountPos() {
     if (panel) return;
     const cocina = kitchen();
-    screen({ title: cocina ? t('Empaque') : t('Acción rápida'), hideTabs: true, body: h('div') });
+    const title = cocina ? t('Empaque') : caja() ? t('Caja') : t('Acción rápida');
+    screen({ title, hideTabs: true, body: h('div') });
 
     panel = h('div.pos.pos--home',
       h('header.pos__bar',
         // In the panel the button on the left is the way out. On a kitchen
         // computer there is nothing to go out to, so the same slot says who
         // is sitting there — and pressing it is how the next person takes
-        // over, which is the only thing anybody wants from it.
-        cocina ? whoButton() : h('button.pos__exit', { type: 'button', onclick: () => go('/') },
-          icon('chevronL'), h('span', t('Salir'))),
+        // over, which is the only thing anybody wants from it. On a caja
+        // there is nothing to go out to either: the slot says which caja this
+        // is, and pressing it locks it.
+        cocina ? whoButton() : caja() ? h('span', { id: 'quick-caja' }, cajaButton())
+          : h('button.pos__exit', { type: 'button', onclick: () => go('/') },
+            icon('chevronL'), h('span', t('Salir'))),
         h('span.pos__mark', icon('eagle')),
-        h('span.pos__title', cocina ? t('Empaque') : t('Acción rápida')),
+        h('span.pos__title', title),
         h('span.pos__day', capitalize(formatDayLong(today()))),
         h('span.pos__ver', versionShort()),
         // The language of this computer, in the corner nobody presses by accident.
@@ -270,6 +312,22 @@ export function renderQuick() {
       h('em', t('Cambiar'))));
   }
 
+  /**
+   * The caja's name on the bar, and the way to lock it for a break: the
+   * keypad comes down over everything and the shift stays open behind it.
+   */
+  function cajaButton() {
+    return h('button.pos__exit.pos__exit--who', {
+      type: 'button',
+      'aria-label': t('Bloquear la caja'),
+      onclick: () => lockStation(),
+    },
+    icon('lock'),
+    h('span.pos__me',
+      h('strong', station.name || t('Caja')),
+      h('em', t('Bloquear'))));
+  }
+
   function unmountPos() {
     flow?.close();
     flow = null;
@@ -277,9 +335,30 @@ export function renderQuick() {
     panel = null;
   }
 
-  /** Runs one action, remembering it so a shrinking window can close it. */
+  /**
+   * Runs one action, remembering it so a shrinking window can close it.
+   *
+   * On a caja, what was done goes on the shift's journal as it is done — the
+   * action's name and what its last screen said, in Spanish as everything
+   * kept is — for the report the caja prints when it closes. Not a payment:
+   * those are read off their receipts, which say more.
+   */
   function start(config) {
-    flow = runFlow({ ...config, onExit: () => { flow = null; paintTiles(); } });
+    const key = acting;
+    acting = '';
+    flow = runFlow({
+      ...config,
+      done: (model, result) => {
+        if (caja() && key && key !== 'charge') {
+          try {
+            const said = inSpanish(() => config.done(model, result)) || {};
+            noteStation({ k: key, what: ACTION_WORDS[key] || '', who: [said.what, said.who].filter(Boolean).join(' · ') });
+          } catch { /* the journal serves the work; it never stops it */ }
+        }
+        return config.done(model, result);
+      },
+      onExit: () => { flow = null; paintTiles(); },
+    });
   }
 
   // Cheap and unthrottled would run on every pixel of a drag; a frame's delay
@@ -301,16 +380,14 @@ export function renderQuick() {
     if (!host) return;
     const ready = store.loaded.clients && store.loaded.farms;
 
+    // A tile that starts an action says which one, for the caja's journal.
+    const run = (key, flowOf) => () => { if (ready) { acting = key; flowOf(); } };
+
     const tileCharge = () => posTile({
       icon: 'cash', title: t('Cobrar'),
       sub: t('Registrar un pago'),
       hero: true,
-      onClick: () => ready && flowCharge(),
-    });
-    const tileMeals = () => posTile({
-      icon: 'utensils', title: t('Cambiar comidas'), family: 'plan',
-      sub: t('1 ó 2 al día'),
-      onClick: () => ready && flowMeals(),
+      onClick: run('charge', flowCharge),
     });
 
     if (kitchen()) {
@@ -318,12 +395,91 @@ export function renderQuick() {
       return;
     }
 
+    /*
+     * Every action besides Cobrar, in the order of the screen. In the office
+     * all of them are there. On a caja the manager may have switched some off
+     * (Cajas, in the office), and one that is off is not drawn at all — the
+     * same as in the kitchen: a button nobody may press is a button everybody
+     * has to read past.
+     */
+    const may = (key) => !caja() || station.can(key);
+    const tiles = {
+      meals: () => posTile({
+        icon: 'utensils', title: t('Cambiar comidas'), family: 'plan',
+        sub: t('1 ó 2 al día'),
+        onClick: run('meals', flowMeals),
+      }),
+      // What somebody has paid, and when: the question asked across this
+      // counter more than any other, after "how much do I owe".
+      history: () => posTile({
+        icon: 'receipt', title: t('Historial de pagos'), family: 'money',
+        sub: t('Lo que ha pagado'),
+        onClick: run('history', flowHistory),
+      }),
+      week: () => posTile({
+        icon: 'calendar', title: t('Cambiar días'), family: 'plan',
+        sub: t('Qué días come'),
+        onClick: run('week', flowWeek),
+      }),
+      cycle: () => posTile({
+        icon: 'clock', title: t('Cambiar periodo'), family: 'plan',
+        sub: t('Semanal o quincenal'),
+        onClick: run('cycle', flowCycle),
+      }),
+      diet: () => posTile({
+        icon: 'noEat', title: t('No puede comer'), family: 'plan',
+        sub: t('No pollo, no puerco…'),
+        onClick: run('diet', flowDiet),
+      }),
+      newFarm: () => posTile({
+        icon: 'farm', title: t('Nueva farma'), family: 'plan',
+        sub: t('Con sus ubicaciones'),
+        onClick: run('newFarm', flowNewFarm),
+      }),
+      newPlace: () => posTile({
+        icon: 'pin', title: t('Nueva ubicación'), family: 'plan',
+        sub: t('En una farma'),
+        onClick: run('newPlace', flowNewPlace),
+      }),
+      newClient: () => posTile({
+        icon: 'userPlus', title: t('Nuevo cliente'), family: 'who',
+        sub: t('Dar de alta'),
+        onClick: run('newClient', flowNew),
+      }),
+      status: () => posTile({
+        icon: 'pause', title: t('Pausar o reactivar'), family: 'who',
+        sub: t('Deja o vuelve a comer'),
+        onClick: run('status', flowStatus),
+      }),
+      lastDay: () => posTile({
+        icon: 'ban', title: t('Último día'), family: 'who',
+        sub: t('Hasta cuándo come'),
+        onClick: run('lastDay', flowLastDay),
+      }),
+      debt: () => posTile({
+        icon: 'plus', title: t('Agregar deuda'), family: 'money',
+        sub: t('Un cargo aparte'),
+        onClick: run('debt', flowDebt),
+      }),
+      balance: () => posTile({
+        icon: 'edit', title: t('Corregir saldo'), family: 'money',
+        sub: t('Dejarlo en lo correcto'),
+        onClick: run('balance', flowBalance),
+      }),
+    };
+    // Beside Cobrar, on its row; and the two rows of five under it: what they
+    // eat and where on top; who is eating, then the two money corrections
+    // side by side, below.
+    const beside = ['meals', 'history'].filter(may);
+    const under = ['week', 'cycle', 'diet', 'newFarm', 'newPlace', 'newClient', 'status', 'lastDay', 'debt', 'balance']
+      .filter(may);
+
     mount(host,
       // The question on the left; on the right, the Programador — a change a
       // client asks for "from Monday" is asked at this counter. Beside the
       // question rather than under it, so it costs the screen no height. Its
       // number is what is waiting for somebody: a reminder for today, or a
-      // change that could not be made.
+      // change that could not be made. On a caja, «Cerrar turno» sits with it.
       h('div.poshead',
         h('div.poshead__text',
           h('h2.pos__q', t('¿Qué vas a hacer?')),
@@ -335,71 +491,31 @@ export function renderQuick() {
         (() => {
           const waiting = store.schedule.filter((set) => set.state === 'remind' || set.state === 'failed').length;
           return h('div.poshead__btns',
-            h('button.posinfo', { type: 'button', onclick: () => go('/programador') },
-              icon('clock'), h('span', t('Programador')),
-              waiting ? h('span.posinfo__n', { 'aria-label': t('{count} para revisar', { count: waiting }) }, String(waiting)) : null));
+            may('schedule')
+              ? h('button.posinfo', { type: 'button', onclick: () => go('/programador') },
+                  icon('clock'), h('span', t('Programador')),
+                  waiting ? h('span.posinfo__n', { 'aria-label': t('{count} para revisar', { count: waiting }) }, String(waiting)) : null)
+              : null,
+            caja()
+              ? h('button.posinfo.posinfo--end', { type: 'button', onclick: () => closeStation() },
+                  icon('logout'), h('span', t('Cerrar turno')))
+              : null);
         })()),
 
-      // At the counter the top row is Cobrar, twice the size of anything else,
-      // because at a counter that is most of the day.
-      h('div.postiles.postiles--2', { style: { marginBottom: '14px' } },
-        tileCharge(), tileMeals()),
+      // The top row is Cobrar, the size of three of anything else, because at
+      // a counter that is most of the day; the two beside it are the size of
+      // the tiles below, on their columns.
+      h('div.postiles.postiles--5.postiles--lead5', { style: { marginBottom: '14px' } },
+        h(`div.poslead.poslead--${5 - beside.length}`, tileCharge()),
+        beside.map((key) => tiles[key]())),
 
-      h('div.postiles.postiles--5',
-        posTile({
-          icon: 'calendar', title: t('Cambiar días'), family: 'plan',
-          sub: t('Qué días come'),
-          onClick: () => ready && flowWeek(),
-        }),
-        posTile({
-          icon: 'clock', title: t('Cambiar periodo'), family: 'plan',
-          sub: t('Semanal o quincenal'),
-          onClick: () => ready && flowCycle(),
-        }),
-        posTile({
-          icon: 'noEat', title: t('No puede comer'), family: 'plan',
-          sub: t('No pollo, no puerco…'),
-          onClick: () => ready && flowDiet(),
-        }),
-        posTile({
-          icon: 'farm', title: t('Nueva farma'), family: 'plan',
-          sub: t('Con sus ubicaciones'),
-          onClick: () => ready && flowNewFarm(),
-        }),
-        posTile({
-          icon: 'pin', title: t('Nueva ubicación'), family: 'plan',
-          sub: t('En una farma'),
-          onClick: () => ready && flowNewPlace(),
-        }),
-        // Five across, two rows: what they eat and where, on top; who is
-        // eating, then the two money corrections side by side, below.
-        posTile({
-          icon: 'userPlus', title: t('Nuevo cliente'), family: 'who',
-          sub: t('Dar de alta'),
-          onClick: () => ready && flowNew(),
-        }),
-        posTile({
-          icon: 'pause', title: t('Pausar o reactivar'), family: 'who',
-          sub: t('Deja o vuelve a comer'),
-          onClick: () => ready && flowStatus(),
-        }),
-        posTile({
-          icon: 'ban', title: t('Último día'), family: 'who',
-          sub: t('Hasta cuándo come'),
-          onClick: () => ready && flowLastDay(),
-        }),
-        posTile({
-          icon: 'plus', title: t('Agregar deuda'), family: 'money',
-          sub: t('Un cargo aparte'),
-          onClick: () => ready && flowDebt(),
-        }),
-        posTile({
-          icon: 'edit', title: t('Corregir saldo'), family: 'money',
-          sub: t('Dejarlo en lo correcto'),
-          onClick: () => ready && flowBalance(),
-        })),
+      under.length ? h('div.postiles.postiles--5', under.map((key) => tiles[key]())) : null,
 
       tillStrip());
+
+    // The caja's name, should the office have just changed it.
+    const who = panel.querySelector('#quick-caja');
+    if (who) mount(who, cajaButton());
   }
 
   /**
@@ -574,7 +690,7 @@ export function renderQuick() {
     const rest = round2(totalOf(live) - cash);
 
     return h('button.postill', { type: 'button', onclick: () => live.length && showTill() },
-      h('span.postill__k', t('Cobrado hoy')),
+      h('span.postill__k', caja() ? t('Cobrado en este turno') : t('Cobrado hoy')),
       h('span.postill__v', money(totalOf(takings), { round: true })),
       live.length
         ? h('span.postill__split',
@@ -594,11 +710,13 @@ export function renderQuick() {
     const live = takings.filter((r) => Number(r.amount) > 0 && !voided.has(r.id));
 
     start({
-      title: t('Recibos de hoy'),
+      title: caja() ? t('Recibos de este turno') : t('Recibos de hoy'),
       steps: () => [{
         id: 'pick',
         title: t('Reimprimir un recibo'),
-        hint: t('Los pagos de hoy, del más reciente al más viejo.'),
+        hint: caja()
+          ? t('Los pagos de este turno, del más reciente al más viejo.')
+          : t('Los pagos de hoy, del más reciente al más viejo.'),
         ready: () => false,
         build: () => h('div.posresults', live.map((receipt) => h('button.posperson', {
           type: 'button',
@@ -909,6 +1027,128 @@ export function renderQuick() {
     // set on purpose, from their file in the panel.
     st.setCycle = false;
     return null;
+  }
+
+  /* --- Historial de pagos -------------------------------------------------- */
+
+  /**
+   * What somebody has paid, and when — asked for across the counter.
+   *
+   * Two slides and nothing to save: who, and their payments, newest first,
+   * each one a press away from the printer. Above the list, the two things
+   * the person is really asking: what they owe now, and when they last paid.
+   *
+   * A payment that was cancelled stays on the list, marked: "I paid on the
+   * fifth" has to be answerable with "yes, and it was given back", not with
+   * a payment that seems never to have happened.
+   */
+  function flowHistory() {
+    start({
+      title: t('Historial de pagos'),
+      subject: subjectOf,
+      state: { paid: null },
+      steps: (s) => {
+        const found = s.client && s.paid?.clientId === s.client.id ? s.paid : null;
+        return [
+          whoStep(),
+          {
+            id: 'paid',
+            title: t('Pagos de {name}', { name: firstName(s.client) }),
+            hint: !found ? t('Leyendo sus pagos…')
+              : found.failed ? ''
+                : found.rows.length
+                  ? t('Del más reciente al más viejo. Toca uno para imprimirlo otra vez.')
+                  : '',
+            leaves: true,
+            build: (st, api) => {
+              if (!found) {
+                loadPaid(st, api);
+                return posNote(t('Leyendo sus pagos…'), 'info');
+              }
+              if (found.failed) {
+                return h('div',
+                  posNote(t('No se pudieron leer sus pagos: sin internet o sin conexión con la base de datos.'), 'bad'),
+                  h('button.posbtn', {
+                    type: 'button', onclick: () => { st.paid = null; api.refresh(); },
+                  }, icon('refresh'), h('span', t('Intentar otra vez'))));
+              }
+              return paidList(st.client, found.rows);
+            },
+          },
+        ];
+      },
+      commit: async () => null,
+      done: () => ({ what: t('Listo') }),
+    });
+  }
+
+  /** Reads one person's receipts, once per person picked. */
+  function loadPaid(st, api) {
+    const client = st.client;
+    if (!client || st.paidFor === client.id) return;
+    st.paidFor = client.id;
+    const settle = (answer) => {
+      if (st.client?.id !== client.id) return;
+      st.paid = { clientId: client.id, rows: [], ...answer };
+      st.paidFor = null;
+      api.refresh();
+    };
+    clientReceipts(client.id)
+      .then((rows) => settle({ rows }))
+      .catch(() => settle({ failed: true }));
+  }
+
+  /** How many payments the list shows; older ones are in the office. */
+  const PAID_MOST = 40;
+
+  function paidList(client, rows) {
+    const voided = cancelledIds(rows);
+    const payments = rows.filter((row) => Number(row.amount) > 0 && !row.reversalOf);
+    const standing = payments.filter((row) => !voided.has(row.id));
+    const shown = payments.slice(0, PAID_MOST);
+    const owes = owedBy(client);
+    const last = standing[0] || null;
+
+    return h('div',
+      posSummary([
+        [t('Debe ahora'), owes > 0.005 ? money(owes) : t('Nada: está al corriente'), { total: true }],
+        [t('Último pago'), last
+          ? `${capitalize(formatDayLong(last.date, { year: false }))} · ${money(last.amount)}`
+          : t('Ninguno registrado')],
+        standing.length
+          ? [t('Pagos que cuentan'), `${standing.length} · ${money(totalOf(standing))}`]
+          : null,
+      ]),
+      payments.length > shown.length
+        ? h('div.posmore', t('Se ven los {shown} más recientes de {count}. Los anteriores están en su ficha, en la oficina.', {
+          shown: shown.length, count: payments.length,
+        }))
+        : null,
+      shown.length
+        ? h('div.posresults.posresults--paid', shown.map((receipt) => {
+            const gone = voided.has(receipt.id);
+            const what = (receipt.applied || []).map((part) => tx(part.title)).filter(Boolean).join(', ');
+            const at = receipt.at?.toDate ? formatTime(receipt.at) : '';
+            return h(`button.posperson${gone ? '.is-void' : ''}`, {
+              type: 'button',
+              onclick: () => printReceipt(receipt, { ...printContext(receipt), copy: true }),
+            },
+            h('span.posperson__mark', icon('receipt')),
+            h('span.posperson__who',
+              h('span.posperson__name', `${capitalize(formatDay(receipt.date))} · ${money(receipt.amount)}`),
+              h('span.posperson__where', [
+                paymentMethodMeta(receipt.method).label,
+                receipt.folio,
+                at,
+                receipt.takenByName ? t('cobró {name}', { name: receipt.takenByName }) : '',
+                what,
+              ].filter(Boolean).join(' · '),
+              receipt.held ? h('span.posperson__flag', t('por revisar')) : null)),
+            gone
+              ? h('span.posperson__owes.posperson__owes--bad', t('Cancelado'))
+              : h('span.posperson__owes.posperson__owes--ok', t('Imprimir')));
+          }))
+        : posNote(t('{name} no tiene pagos registrados en el sistema.', { name: firstName(client) }), 'info'));
   }
 
   /* --- Comidas al día ----------------------------------------------------- */
@@ -2051,6 +2291,7 @@ export function renderQuick() {
     clearTimeout(resizeTimer);
     stop();
     stopTill?.();
+    stopStation?.();
     stopUsers?.();
     stopSetup?.();
     news?.close();

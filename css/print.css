@@ -176,6 +176,19 @@
  * `printReceipt` in js/ui/print.js). So nothing here breaks pages.
  */
 
+/* A caja's corte: each payment is two lines that stay together, and the two
+   signatures at the bottom are a word and a line to sign on. */
+.rcp__item { break-inside: avoid; }
+.rcp__item + .rcp__item { margin-top: 1px; }
+.rcp__sign {
+  margin-top: 9mm;
+  padding-top: 2px;
+  border-top: 1px solid #000;
+  text-align: center;
+  font-size: 11px;
+  letter-spacing: .08em;
+}
+
 /* Blank paper past the last line, so the tear — or the cutter — stays off the
    last line of print. */
 .rcp__tail {

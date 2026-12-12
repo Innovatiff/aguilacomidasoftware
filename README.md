@@ -25,6 +25,7 @@ cada dos semanas. Antes no se llevaba registro de nada. Este panel registra:
 | **Restricciones** | lo que cada quien no puede comer — *sin pollo*, *sin espagueti*. Se ven en la lista sin abrir a nadie, y en la ruta junto a su nombre |
 | **Cobro** | ciclos de 14 días, **una factura por persona**, pagos y saldos, agrupados por rancho |
 | **Caja** | cobrar en la tienda: buscar a la persona, cobrar, y su **recibo con folio** le aparece en su app al momento |
+| **Cajas** | cada caja de la tienda con **su propia app** (`/caja`) y **su PIN**: el mostrador y nada de la oficina. Se bloquea en los descansos y al cerrar el turno imprime su **corte** — lo cobrado, cuántos pagos y cuántos clientes pagaron |
 | **Mensajes** | un hilo por cliente, con avisos automáticos de pagos y problemas |
 
 **Por qué el rancho va primero.** Nadie come «en Mucci Farms»: come en Casa 1 de
@@ -1921,6 +1922,176 @@ con `tests/e2e/gira.e2e.mjs`. **En un teléfono de verdad falta verlo**: en
 particular qué tan fluido va en teléfonos viejos. Para eso están los dos
 interruptores.
 
+### Versión 94: cada caja de la tienda con su propia app
+
+La tienda tiene varias cajas, y cada una cobra la comida. Hasta ahora lo
+hacían entrando al panel con una cuenta de la oficina, que abre todo. Desde
+esta versión cada caja tiene **su propia app**:
+
+```
+https://<tu-dominio>/caja
+```
+
+Es la pantalla del mostrador —la de *Acción rápida*: cobrar, cambiar comidas,
+dar de alta— **y nada de la oficina**: sin clientes, sin reportes, sin
+ajustes, sin equipo, y sin un solo enlace que lleve a ellos. Se abre con el
+**PIN** de la caja, se **bloquea** en los descansos, y al terminar el turno
+**imprime su corte**. Tiene su propia entrada y su propio código
+(`caja.html`, `js/caja/`), y se instala desde el navegador como app aparte,
+con su icono.
+
+Y un botón nuevo en el mostrador —en las cajas y en *Acción rápida*—:
+**Historial de pagos**. Se busca a la persona y sale lo que debe ahora,
+cuándo pagó la última vez y cada pago del más reciente al más viejo; tocar
+uno lo imprime otra vez. Un pago cancelado sigue en la lista, tachado: «yo
+pagué el día 5» se contesta con «sí, y se le regresó», no con un pago que
+parece no haber existido.
+
+#### Ponerla en marcha (una sola vez)
+
+1. **Publica las reglas nuevas** (paso 13). En el panel, **Cajas** te lo pide
+   con un botón **Copiar las reglas** para pegarlas en Firebase. Sin esto no
+   se puede registrar ni activar ninguna caja; todo lo demás sigue igual.
+2. **Registra las cajas**: panel → **Cajas → Nueva caja**. Cada una lleva su
+   **nombre** (como sale en los recibos: «Caja 1») y su **PIN**, de 4 a 8
+   números.
+3. **Activa cada computadora**: en la computadora de la caja abre `/caja`. La
+   gerente escribe ahí **su correo y su contraseña de la oficina**, escoge
+   qué caja es esa computadora y confirma. Se hace una vez.
+4. **Cada día**, quien atiende escribe el PIN de la caja. Eso abre el turno.
+
+**La cuenta de la gerente no se queda en la caja.** Al entrar en el paso 3 no
+inicia sesión en esa computadora: su cuenta se usa aparte, sólo en memoria,
+para decir «esta es la Caja 1», y desaparece en cuanto confirma. Lo que queda
+en la computadora es una cuenta hecha para esa computadora sola
+(`caja.xxxxxxxx@aguilacocina.app`, la crea la app; no hay que anotarla ni
+teclearla nunca), que la base de datos deja entrar al mostrador y a nada más.
+Si esa computadora había corrido el panel, lo que el navegador tenía guardado
+de la oficina se borra al activarla.
+
+Si la cuenta de la computadora no se pudiera crear sola, la pantalla lo dice;
+es el mismo permiso con el que se activan los teléfonos de Entregas.
+
+#### El día en la caja
+
+- **El PIN abre el turno.** Si en la oficina se pidió, antes pregunta con
+  cuánto dinero empieza el cajón (el fondo para dar cambio).
+- **La pantalla es la del mostrador**, con el nombre de la caja donde antes
+  decía *Salir*. Todo lo que hace queda a nombre de la caja: el recibo dice
+  «Atendió: Caja 1», y Movimientos también.
+- **Bloquear** (el botón con el nombre de la caja) baja el teclado del PIN
+  sobre todo. El turno sigue abierto; debajo no se ve ni se puede tocar nada,
+  y lo que estuviera a medias se descarta —nada se guarda antes del último
+  paso—. Si en la oficina se puso **bloqueo automático**, se bloquea sola a
+  los minutos que se le dijeron sin que nadie la toque.
+- **«Cobrado en este turno»** es lo de *esa* caja en *ese* turno, no lo del
+  día: cada caja cierra contra su propio cajón.
+- **Cerrar turno** muestra a cuánto llegó, pide contar el efectivo si la
+  oficina lo pidió, y al confirmar **imprime el corte** y deja la caja
+  cerrada hasta el siguiente PIN. Desde ahí —y desde el teclado— se puede
+  imprimir otra vez.
+- **Un turno que se quedó abierto ayer** se cierra primero, con su propio
+  corte, al escribir el PIN al día siguiente.
+- Recargar la página a medio turno regresa al mostrador sin pedir el PIN (una
+  actualización lo hace sola); cerrar la ventana y volver más tarde, o
+  recargar estando bloqueada, sí lo pide.
+
+#### El corte
+
+Sale en la impresora de recibos, en el mismo rollo:
+
+- de quién es el turno, cuándo abrió y cerró, cuánto duró;
+- **lo cobrado**, y cuánto en efectivo, débito y lo demás, con cuántos pagos
+  cada uno;
+- **cuántos pagos** y **cuántos clientes pagaron** (quien pagó dos veces
+  cuenta una);
+- los pagos cancelados, que se dicen y no se cuentan;
+- **el cajón**: el fondo, el efectivo cobrado y lo que debe haber; y, si se
+  contó, cuánto se contó y si **cuadra, falta o sobra**;
+- **cada pago**, con su hora, su folio, el cliente y el monto;
+- **todo lo demás que se hizo** en esa caja (un cambio de comidas, un alta,
+  una deuda agregada), con su hora;
+- cuántas veces se bloqueó y por cuánto tiempo, y dos líneas para firmar:
+  quien entrega y quien recibe.
+
+**El conteo es a ciegas.** Quien cuenta un cajón sabiendo cuánto debe haber
+tiende a encontrar justo eso. La pantalla que pide el conteo no dice cuánto
+se espera; la diferencia sale en el papel y en la última pantalla, cuando el
+número ya no la puede seguir.
+
+#### Desde la oficina: la pestaña Cajas
+
+- **Cajas**: nombre, PIN (oculto hasta que se pide verlo), si está activa, en
+  qué computadora está y cómo está ahora mismo — *Turno abierto* (desde qué
+  hora, cuánto lleva cobrado y cuántos clientes), *Bloqueada*, *Cerrada*, *Sin
+  computadora*.
+- **Editar** una caja: cambiarle el nombre o el PIN (le llega al instante: el
+  PIN viejo deja de abrir), apagarla, y sus opciones — **bloqueo automático**
+  (nunca, o a los 5, 10, 15 o 30 minutos), **preguntar el fondo al abrir**,
+  **contar el efectivo al cerrar** y **lo que puede hacer**: cada botón del
+  mostrador se puede apagar para esa caja, y uno apagado no se dibuja. Cobrar
+  siempre puede.
+- **Quitar su computadora** la corta: deja de ser caja en cuanto pregunta
+  algo a la base de datos, y vuelve a la pantalla de activar. Así se cambia
+  una caja de computadora, y así una computadora vuelve a ser de la oficina.
+- **Ver el turno** de una caja abierta, e **imprimir cómo va**; y **cerrarlo
+  desde aquí** si alguien se fue sin cerrar: queda cerrado con lo cobrado
+  hasta ese momento, sin conteo, y la caja pide su PIN para empezar otro.
+- **Cortes**: cada turno cerrado, con su total, sus pagos, sus clientes y si
+  cuadró. Tocar uno lo abre completo —cifras, cada pago, cada movimiento— y
+  lo imprime otra vez; tocar un pago imprime ese recibo.
+
+**Si un pago se cancela después de cerrado su turno**, el corte guardado
+sigue diciendo lo que decía —es lo que se imprimió y se firmó—, y al abrirlo
+la oficina ve el aviso y las cifras de hoy: un pago menos, marcado
+*Cancelado*.
+
+#### Qué puede y qué no puede una caja
+
+Lo decide la base de datos (`firestore.rules`, `isCaja()`), no la pantalla:
+
+- **Puede** leer y escribir lo que el mostrador necesita: farmas, clientes,
+  cuentas y recibos, y lo que se deja en el Programador.
+- **No puede** leer el equipo, los PIN de nadie —ni el suyo: lo que tiene es
+  un revoltijo del PIN para comparar lo que se teclea—, los mensajes de los
+  clientes, Movimientos, ni nada de la cocina o de Entregas; no puede cambiar
+  un precio ni ningún otro ajuste; no puede borrar a una persona, una farma
+  ni un recibo; y **cada recibo que escribe lleva el nombre de su caja, que
+  la base de datos comprueba**: una caja no puede poner dinero en el turno de
+  otra, ni leer los turnos de otra.
+- **No lleva a cabo el Programador.** Lo siguen haciendo las computadoras de
+  la oficina y de la cocina: un pago programado para hoy caería en el turno
+  de la caja que lo aplicara, sin dinero en su cajón.
+- **Las direcciones de la oficina la regresan a la caja.** Teclear la del
+  panel, la de Empaque o la de Entregas en esa computadora la devuelve a
+  `/caja`.
+
+Lo que conviene saber: el PIN y el bloqueo son la puerta de la caja para
+quien la atiende, y la app nunca le entrega el PIN a la computadora. Pero una
+persona con conocimientos técnicos sentada frente a una computadora ya
+activada puede hacer, con las herramientas del navegador, lo mismo que la
+caja puede hacer —no más—. La pared que no se salta es la de la cuenta: nada
+de la oficina.
+
+#### Para quien mantiene esto
+
+- `js/caja/main.js` es el arranque y decide qué se ve: la puerta, el teclado,
+  el mostrador, el cierre. `views.js` son sus pantallas propias, `closing.js`
+  el cierre de turno, `local.js` lo poco que guarda el navegador.
+- El mostrador es **el mismo código** que *Acción rápida*
+  (`js/screens/quick.js`); lo que cambia en una caja está en
+  `js/data/station.js`: de quién es el nombre, qué turno, qué puede.
+- `js/lib/caja.js` es la aritmética, sin base de datos: la cuenta de la
+  computadora, el revoltijo del PIN, los permisos y `shiftReport`, de donde
+  salen el corte en pantalla (`js/ui/shift-report.js`) y en papel
+  (`shiftSheet` en `js/ui/print.js`).
+- Cada recibo de una caja lleva `cajaId`, `cajaName` y `shiftId`; la
+  cancelación de un pago los copia, para que el turno de ese pago deje de
+  contarlo.
+- Una caja abierta le pregunta a la base de datos si sigue siendo caja cada
+  dos minutos y cada vez que pasa algo en ella: lo que ya estaba escuchando
+  sigue contestando un rato después de que la oficina la corta.
+
 ### Español · English
 
 El panel y la cocina se pueden ver **en español o en inglés**. El botón
@@ -2007,7 +2178,11 @@ Las reglas se publican desde la consola, sin instalar nada:
 2. Pega el contenido de `firestore.rules` y **Publicar**.
 
 **Cuándo volver a pegarlas.** Cada vez que cambia `firestore.rules`. La última
-vez fue para **la versión 88**: las notas rápidas de los repartidores y los
+vez es para **la versión 94**: las **cajas** de la tienda — sus PIN, sus
+computadoras y sus turnos. El panel lo dice solo: en **Cajas** sale el aviso
+con el botón **Copiar las reglas**, y mientras no se publiquen las cajas no
+se pueden registrar ni activar (lo demás sigue funcionando igual). Antes fue para
+**la versión 88**: las notas rápidas de los repartidores y los
 caminos que aprende el mapa. La anterior, para **Entregas** (versión 87): los
 teléfonos de reparto, las rutas y las entregas del día. El panel lo detecta
 solo: en **Entregas** sale el aviso con el botón **Copiar las reglas**, y
@@ -2035,6 +2210,7 @@ el botón que sale la primera vez.
 ```
 index.html            el panel; todo lo demás se monta con JavaScript
 empaque.html          la puerta de la cocina: el mismo código, otra entrada
+caja.html             la puerta de una caja: el mostrador y nada de la oficina
 sw.js                 service worker: cachea el shell para trabajar sin señal
 manifest.webmanifest  instalable en el teléfono
 empaque.webmanifest   la app de empaque, con su propio icono y su propio nombre
@@ -2056,7 +2232,9 @@ js/
     format.js         dinero (CAD), números, teléfonos, iniciales
     model.js          estados de entrega, métodos de pago, respuestas rápidas
     icons.js          set de iconos SVG
-    mode.js           por cuál de las dos puertas se abrió la app
+    mode.js           por cuál de las puertas se abrió la app: panel, cocina o caja
+    caja.js           las cajas, sin base de datos: la cuenta de la computadora,
+                      el revoltijo del PIN, los permisos y la cuenta de un turno
     packing.js        el orden en que se empaca —ubicación por ubicación—,
                       las bolsas de cuatro de una misma casa y los permisos
                       de cada quien en la cocina
@@ -2069,6 +2247,9 @@ js/
     cycles.js         quincenas cerradas sin facturar y saldos del cuaderno
                     — una sola implementación para Clientes y Cobranza
     store.js          escuchas compartidas del panel
+    cajas.js          las cajas, sus computadoras y sus turnos
+    station.js        la caja que es esta página, cuando lo es
+  caja/               la app de una caja: arranque, puerta, teclado y cierre
   ui/                 shell, kit de componentes, hojas, chat
     print.js          recibos, reportes y etiquetas, por el diálogo del navegador
     label.js          las etiquetas de 100 × 50 mm: la de cada comida de
@@ -2367,6 +2548,32 @@ deliveryDays/{día}_{lineId}      -- la entrega de una libreta en un día
   courier { name, packerId }, startedAt, finishedAt
   done { parada: { at, by, lat, lng, acc } }   -- lo que hizo el teléfono
 
+cajas/{id}                       -- una caja de la tienda, como la lleva la oficina
+  name, pin, active
+  autoLock (minutos; 0 = nunca), askFloat, askCount
+  can { history, meals, week, … }  -- lo que se ve en su pantalla
+  device { email, byName, at } | null   -- en qué computadora está
+
+cajaKeys/{id}                    -- lo que se le da a la computadora de esa caja
+  name, active, autoLock, askFloat, askCount, can
+  check (sha256 de su PIN), len  -- el PIN mismo se queda en `cajas`
+
+cajaAccounts/{correo}            -- qué cuentas son cajas, y cuál
+  email, cajaId, cajaName, addedByName, addedAt
+
+cajaShifts/{id}                  -- un turno de una caja
+  cajaId, cajaName, day, status ('open' | 'closed')
+  openedAt, openedMs, float      -- el fondo, o null si no se pregunta
+  lockedMs                       -- mientras está bloqueada
+  log [{ k, what, who, ms }]     -- lo que se hizo: abrir, bloquear, cada acción
+  closedAt, closedMs, closedBy ('caja' | 'office'), closedByName
+  counted                        -- el efectivo contado, o null
+  totals { collected, cash, other, payments, clients, cancelled,
+           byMethod [...], expected, difference, actions, breaks, … }
+
+receipts/{id}.cajaId, .cajaName, .shiftId
+                                 -- en los recibos que cobró una caja
+
 conversations/{clientId}
   clientName, lastMessage, lastAt, lastSenderRole
   unreadAdmin, unreadClient, adminReadAt, clientReadAt
@@ -2411,6 +2618,12 @@ Las reglas en `firestore.rules` descansan en tres cosas:
   día, y escribe sólo puntos, una ubicación nueva, la ruta y sus paradas
   marcadas. Clientes, cobros, mensajes, reportes y PIN le son negados por la
   base de datos, no por la pantalla (ver *Versión 87: Entregas*).
+- **Una caja tampoco es del equipo.** Su cuenta está en `cajaAccounts`: lee y
+  escribe lo que el mostrador necesita —farmas, clientes, cuentas, recibos,
+  lo programado— y nada de la oficina: ni el equipo, ni los PIN, ni los
+  mensajes, ni los ajustes; no borra personas, farmas ni recibos, y cada
+  recibo suyo lleva el nombre de su caja, que la regla comprueba. La cuenta
+  de quien la activa nunca se queda en esa computadora (ver *Versión 94*).
 - **El dinero es de un solo sentido.** Los clientes leen `invoices`, `receipts`
   y `deliveries`; sólo la cocina escribe. Un mensaje enviado y un recibo emitido
   no se editan ni se borran, ni siquiera por un administrador.
@@ -2434,18 +2647,19 @@ npm install      # sólo la primera vez
 npm test
 ```
 
-280 pruebas cubren lo que cada quien puede y no puede hacer: que un cliente no
+397 pruebas cubren lo que cada quien puede y no puede hacer: que un cliente no
 alcance a otro —ni siquiera al de su misma ubicación—, que no pueda tocar sus
 facturas, la lista de precios ni las condiciones de su rancho, que nadie se
 agregue solo a `staff` ni reapunte su correo, que un recibo no se pueda editar
-ni borrar, que la primera cuenta se pueda reclamar exactamente una vez, y que
-un teléfono de entregas no lea ni escriba nada de la oficina. Ver
-`tests/rules/README.md`.
+ni borrar, que la primera cuenta se pueda reclamar exactamente una vez, que
+un teléfono de entregas no lea ni escriba nada de la oficina, y que una caja
+haga el trabajo del mostrador y nada más. Ver `tests/rules/README.md`.
 
 ### Las otras pruebas
 
 ```sh
-node --test tests/unit/*.test.mjs        # la aritmética de las rutas, el camino aprendido, el proveedor de mapas, el PIN, la lista del service worker, la descripción del mapa que gira
+node --test tests/unit/*.test.mjs        # la aritmética de las rutas, el camino aprendido, el proveedor de mapas, el PIN, la lista del service worker, la descripción del mapa que gira, las cajas y la cuenta de un turno
+tests/e2e/run.sh caja.e2e.mjs            # las cajas, de punta a punta: la oficina las registra, una computadora se activa, PIN, cobrar, historial, bloqueo, corte
 tests/e2e/run.sh entregas.e2e.mjs        # la app de entregas, de punta a punta
 tests/e2e/run.sh mapas.e2e.mjs           # la clave de Esri: satélite, caminos y mejor orden por carretera
 tests/e2e/run.sh gira.e2e.mjs            # el mapa que gira: cuándo se usa, hacia dónde mira, y cuándo entra el de antes
@@ -2556,7 +2770,8 @@ pagos no se borra: se desactiva**, que guarda todo su historial.
    escribir nada. Lo que ya se pagó no se vuelve a facturar: esa quincena ya
    tiene su factura saldada, o «pagado hasta» ya pasó de ella.
 4. **Cerrar la caja** — al final del día, en Cobrar: lo cobrado hoy y todos sus
-   recibos.
+   recibos. En cada caja de la tienda, **Cerrar turno** imprime su corte; en
+   la oficina están todos en **Cajas → Cortes**.
 
 > Buscar a alguien: la lupa en Ranchos busca ranchos *y* personas, y el ícono de
 > gente arriba a la derecha abre la lista completa de clientes con un filtro por
