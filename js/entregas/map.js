@@ -132,6 +132,7 @@ export function createMap(host, {
   let name = '';                // 'wait' | 'gl' | 'classic'
   let layer = null;             // the element that map lives in
   let trying = null;            // the map that turns, while it is still coming: { map, layer }
+  let tried = false;            // this visit put the map that turns up, or began to
   let gone = false;
   let waitTimer = null;
   let steadyTimer = null;
@@ -190,7 +191,12 @@ export function createMap(host, {
   function useClassic() {
     if (gone || name === 'classic') return;
     dropTurning();
-    noteClosed();
+    // Crossed out only by a visit that was trying it — one the map that turns
+    // did not take down. A visit that came straight here because the page
+    // died twice has nothing to cross out: it used to, which wiped the second
+    // death off the books, and the phone went back to the map that kills it
+    // on every other opening instead of resting from it.
+    if (tried) noteClosed();
     layer = newLayer();
     engine = createClassicMap(layer, { center, onPick, onUserMove, onResize });
     say('classic');
@@ -200,6 +206,7 @@ export function createMap(host, {
   async function tryTurning() {
     say('wait');
     noteTry();
+    tried = true;
     window.addEventListener('pagehide', onPageHide);
     document.addEventListener('visibilitychange', onHidden);
     // Should it not be there in time, the other map is.

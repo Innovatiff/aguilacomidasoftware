@@ -39,20 +39,27 @@ import { t } from './i18n.js';
  *   group   where it sits on the first screen: the person's plan, their
  *           status, new things, money
  */
+/*
+ * `label` and `sub` are asked for each time they are shown, not worked out
+ * once when this file loads: a caja's journal is written in Spanish whatever
+ * language its screen is in (`inSpanish`), and a word translated at load time
+ * stays in the screen's language for good — the corte of an English caja read
+ * "Meals per day · Juan Pérez".
+ */
 export const KINDS = {
-  meals:    { label: t('Comidas al día'), sub: t('1, 2 o 3'), icon: 'utensils', client: true, ends: true, group: 'plan' },
-  days:     { label: t('Días que come'), sub: t('Calendario semanal'), icon: 'calendar', client: true, ends: true, group: 'plan' },
-  location: { label: t('Cambio de ubicación'), sub: t('Otra casa u otra farma'), icon: 'pin', client: true, ends: true, group: 'plan' },
-  diet:     { label: t('No puede comer'), sub: t('Agregar o quitar'), icon: 'noEat', client: true, ends: true, group: 'plan' },
-  info:     { label: t('Teléfono o notas'), sub: t('Sus datos'), icon: 'edit', client: true, ends: true, group: 'plan' },
-  status:   { label: t('Pausar o reactivar'), sub: t('O darlo de baja'), icon: 'pause', client: true, ends: true, group: 'who' },
-  start:    { label: t('Cliente nuevo'), sub: t('Que empieza otro día'), icon: 'userPlus', client: false, ends: true, group: 'who' },
-  farm:     { label: t('Farma nueva'), sub: t('Con sus ubicaciones'), icon: 'farm', client: false, ends: false, group: 'new' },
-  place:    { label: t('Ubicación nueva'), sub: t('En una farma'), icon: 'pin', client: false, ends: false, group: 'new' },
-  charge:   { label: t('Agregar deuda'), sub: t('Un cargo ese día'), icon: 'plus', client: true, ends: false, group: 'money' },
-  payment:  { label: t('Registrar un pago'), sub: t('Con su recibo'), icon: 'cash', client: true, ends: false, group: 'money' },
-  balance:  { label: t('Corregir saldo'), sub: t('Dejarlo en lo correcto'), icon: 'edit', client: true, ends: false, group: 'money' },
-  reminder: { label: t('Recordatorio'), sub: t('Un aviso ese día'), icon: 'bell', client: true, ends: false, group: 'money' },
+  meals:    { get label() { return t('Comidas al día'); }, get sub() { return t('1, 2 o 3'); }, icon: 'utensils', client: true, ends: true, group: 'plan' },
+  days:     { get label() { return t('Días que come'); }, get sub() { return t('Calendario semanal'); }, icon: 'calendar', client: true, ends: true, group: 'plan' },
+  location: { get label() { return t('Cambio de ubicación'); }, get sub() { return t('Otra casa u otra farma'); }, icon: 'pin', client: true, ends: true, group: 'plan' },
+  diet:     { get label() { return t('No puede comer'); }, get sub() { return t('Agregar o quitar'); }, icon: 'noEat', client: true, ends: true, group: 'plan' },
+  info:     { get label() { return t('Teléfono o notas'); }, get sub() { return t('Sus datos'); }, icon: 'edit', client: true, ends: true, group: 'plan' },
+  status:   { get label() { return t('Pausar o reactivar'); }, get sub() { return t('O darlo de baja'); }, icon: 'pause', client: true, ends: true, group: 'who' },
+  start:    { get label() { return t('Cliente nuevo'); }, get sub() { return t('Que empieza otro día'); }, icon: 'userPlus', client: false, ends: true, group: 'who' },
+  farm:     { get label() { return t('Farma nueva'); }, get sub() { return t('Con sus ubicaciones'); }, icon: 'farm', client: false, ends: false, group: 'new' },
+  place:    { get label() { return t('Ubicación nueva'); }, get sub() { return t('En una farma'); }, icon: 'pin', client: false, ends: false, group: 'new' },
+  charge:   { get label() { return t('Agregar deuda'); }, get sub() { return t('Un cargo ese día'); }, icon: 'plus', client: true, ends: false, group: 'money' },
+  payment:  { get label() { return t('Registrar un pago'); }, get sub() { return t('Con su recibo'); }, icon: 'cash', client: true, ends: false, group: 'money' },
+  balance:  { get label() { return t('Corregir saldo'); }, get sub() { return t('Dejarlo en lo correcto'); }, icon: 'edit', client: true, ends: false, group: 'money' },
+  reminder: { get label() { return t('Recordatorio'); }, get sub() { return t('Un aviso ese día'); }, icon: 'bell', client: true, ends: false, group: 'money' },
 };
 
 /** Kinds whose change lives on the client document and goes back on "until". */
@@ -103,10 +110,10 @@ export function changeWords(set, farms = []) {
     case 'place': {
       const words = { names: (v.names || []).join(', '), farm: set.farmName };
       if (set.farmName) {
-        return v.names?.length > 1 ? t('se agrega las ubicaciones {names} a {farm}', words)
+        return v.names?.length > 1 ? t('se agregan las ubicaciones {names} a {farm}', words)
           : t('se agrega la ubicación {names} a {farm}', words);
       }
-      return v.names?.length > 1 ? t('se agrega las ubicaciones {names}', words)
+      return v.names?.length > 1 ? t('se agregan las ubicaciones {names}', words)
         : t('se agrega la ubicación {names}', words);
     }
     case 'charge': return t('se le carga {amount} — {reason}', { amount: dollars(v.amount), reason: v.reason || '' });
@@ -189,6 +196,14 @@ export function applyChange(set, client, { farms = [] } = {}) {
       const patch = { status };
       // Brought back after a last day that went by: that day is over.
       if (status === 'active' && client.endsOn && client.endsOn < set.on) patch.endsOn = '';
+      // Made active before the day they were going to start: this is the day
+      // they start. Left on the later one, billing went on reading that as
+      // their first day and never charged the fortnight they began eating in
+      // (see `startingEarly` in js/data/clients.js, which is the same by hand).
+      if (status === 'active') {
+        if (client.startsOn && client.startsOn > set.on) patch.startsOn = set.on;
+        if (client.startedOn && client.startedOn > set.on) patch.startedOn = set.on;
+      }
       return {
         patch, before: { status: client.status || 'active' },
         log: { on: set.on, status, prog: set.id || '' },
@@ -197,6 +212,10 @@ export function applyChange(set, client, { farms = [] } = {}) {
     case 'start': {
       // Registered ahead, on pause, waiting for this morning.
       if (client.status === 'active') return { skip: 'Ya estaba activo.' };
+      // Called off before their first day: the office marked them «Ya no
+      // pide». That was the later word, and a start left on the books must
+      // not put them back in the libreta — packed, and billed from then on.
+      if (client.status === 'inactive') return { skip: 'Se dio de baja antes de empezar.' };
       const patch = { status: 'active' };
       // With an end, the last day is the "until": the morning after, the pause
       // that "Hasta cuándo come" already does puts them on pause by itself.
@@ -267,6 +286,13 @@ export function revertChange(set, client, { farms = [] } = {}) {
   return { patch, skipped };
 }
 
+/** A moment the database wrote, in ms; 0 when there is none. */
+const stampOf = (at) => {
+  if (at && typeof at.toMillis === 'function') return at.toMillis();
+  if (at && typeof at.seconds === 'number') return at.seconds * 1000 + (at.nanoseconds || 0) / 1e6;
+  return Number(at) || 0;
+};
+
 /** When a set was written down, in ms. One still on its way to the server is the newest there is. */
 const madeAt = (set) => {
   const at = set?.createdAt;
@@ -286,10 +312,16 @@ export const dueNow = (sets, day = todayKey()) => (sets || [])
   .sort((a, b) => a.on.localeCompare(b.on) || madeAt(a) - madeAt(b)
     || String(a.id).localeCompare(String(b.id)));
 
-/** Sets carried out whose "until" has passed: to be put back. */
+/**
+ * Sets carried out whose "until" has passed: to be put back — by the day they
+ * end, and of those that end together the last one applied first. Each goes
+ * back only over what it left (`revertChange`), so two changes that were put
+ * one on top of the other come off like two coats.
+ */
 export const dueBack = (sets, day = todayKey()) => (sets || [])
   .filter((set) => set.state === 'active' && set.until && set.until < day)
-  .sort((a, b) => a.until.localeCompare(b.until));
+  .sort((a, b) => a.until.localeCompare(b.until) || stampOf(b.appliedAt) - stampOf(a.appliedAt)
+    || String(b.on || '').localeCompare(String(a.on || '')));
 
 /** Waiting for somebody: a reminder that came up, or one that failed. */
 export const needsEyes = (sets) => (sets || [])
@@ -303,3 +335,69 @@ export const comingUp = (sets, day = todayKey(), days = 7) => (sets || [])
   .filter((set) => set.state === 'pending' && set.on > day && set.on <= addDays(day, days)
     && isClientChange(set.kind) && set.kind !== 'info')
   .sort((a, b) => a.on.localeCompare(b.on));
+
+/**
+ * The people as the Programador will have left them by the morning of `day`.
+ *
+ * A count for a day that has not come — what the vans carry tomorrow — has to
+ * be made with the people of that day: "two comidas from Monday" is written
+ * down today and carried out on Monday. This carries out, in memory and in
+ * the order the runner would, every change to a client still waiting whose
+ * day comes on or before `day`, and puts back every one whose "until" ends
+ * before it. Nothing is read and nothing is written.
+ *
+ * It is a forecast, and says what is known now: a change somebody makes by
+ * hand in between is not in it, and neither is a change whose client has been
+ * deleted. One that cannot be worked out is left out rather than stopping the
+ * rest — the morning itself, with the real runner, has the last word.
+ *
+ * @param {string}   day      "YYYY-MM-DD", later than today
+ * @param {object[]} clients  everybody, as they are now
+ * @param {object[]} sets     the Programador's open sets
+ * @param {object}   [ctx]    `{ farms }`
+ * @returns {object[]} the same people in the same order, changed where a set changes them
+ */
+export function clientsBy(day, clients, sets, { farms = [] } = {}) {
+  const people = new Map((clients || []).map((client) => [client.id, client]));
+  const steps = [];
+  for (const set of sets || []) {
+    if (!set || !isClientChange(set.kind) || !set.clientId || !set.on) continue;
+    // A new client's "until" is their last day, which is on their record: nothing to put back.
+    const ends = !!set.until && set.kind !== 'start';
+    if (set.state === 'pending' && set.on <= day) {
+      steps.push({ on: set.on, back: false, set });
+      if (ends && set.until < day) steps.push({ on: addDays(set.until, 1), back: true, set });
+    } else if (set.state === 'active' && ends && set.until < day) {
+      steps.push({ on: addDays(set.until, 1), back: true, set });
+    }
+  }
+  // Day by day; within a day what goes back before what starts, as the runner
+  // does it (`runSchedule`): "2 comidas this week, 3 the next" is two changes
+  // meeting on one morning, and the first has to come off before the second
+  // goes on. Of those going back together, the last one put on first.
+  steps.sort((a, b) => a.on.localeCompare(b.on) || Number(b.back) - Number(a.back)
+    || (a.back
+      ? String(b.set.on).localeCompare(String(a.set.on)) || madeAt(b.set) - madeAt(a.set)
+      : madeAt(a.set) - madeAt(b.set))
+    || String(a.set.id).localeCompare(String(b.set.id)));
+
+  const done = new Map();      // set id → what carrying it out here left on it
+  for (const { set, back } of steps) {
+    const client = people.get(set.clientId);
+    if (!client) continue;
+    try {
+      if (!back) {
+        const result = applyChange(set, client, { farms });
+        if (result.skip) continue;
+        people.set(client.id, { ...client, ...result.patch });
+        done.set(set.id, { before: result.before, applied: result.patch });
+      } else {
+        // One still pending that was skipped above has nothing to go back to.
+        if (set.state === 'pending' && !done.has(set.id)) continue;
+        const { patch } = revertChange({ ...set, ...(done.get(set.id) || {}) }, client, { farms });
+        if (patch && Object.keys(patch).length) people.set(client.id, { ...client, ...patch });
+      }
+    } catch { /* an odd set: the count goes on without it */ }
+  }
+  return (clients || []).map((client) => people.get(client.id) || client);
+}

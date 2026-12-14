@@ -11,7 +11,7 @@ import { initializeApp, deleteApp } from 'https://www.gstatic.com/firebasejs/12.
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword,
   createUserWithEmailAndPassword, signOut, updateProfile,
-  sendPasswordResetEmail, setPersistence, browserLocalPersistence,
+  sendPasswordResetEmail, browserLocalPersistence, indexedDBLocalPersistence, browserSessionPersistence,
   EmailAuthProvider, reauthenticateWithCredential, updatePassword,
   initializeAuth, inMemoryPersistence,
 } from 'https://www.gstatic.com/firebasejs/12.17.1/firebase-auth.js';
@@ -19,7 +19,7 @@ import {
   getFirestore, collection, collectionGroup, doc, getDoc, getDocs, setDoc,
   addDoc, updateDoc, deleteDoc, onSnapshot, query, where, orderBy, limit,
   startAfter, serverTimestamp, Timestamp, increment, arrayUnion, arrayRemove,
-  writeBatch, runTransaction, initializeFirestore, deleteField, FieldPath,
+  writeBatch, runTransaction as sdkTransaction, initializeFirestore, deleteField, FieldPath,
   persistentLocalCache, persistentMultipleTabManager, memoryLocalCache,
   terminate, clearIndexedDbPersistence, waitForPendingWrites,
 } from 'https://www.gstatic.com/firebasejs/12.17.1/firebase-firestore.js';
@@ -66,10 +66,31 @@ export const db = (() => {
   }
 })();
 
-export const auth = getAuth(app);
-
-// Keep the session across app restarts — staff should not log in every morning.
-setPersistence(auth, browserLocalPersistence).catch(() => {});
+/*
+ * Who is signed in is kept on this device, so nobody signs in every morning —
+ * and it is kept in one place from the first moment.
+ *
+ * It used to be asked for in two steps: the sign-in was started the default
+ * way (kept in the browser's database) and then told to move to the browser's
+ * own storage. So every time a page opened it was copied one way, erased, and
+ * copied back, and for a moment in between it was in neither place. A page
+ * reloaded in that moment — an update taking over just after the app was
+ * opened, a second pull to refresh — came back signed out: a delivery phone
+ * asking for its activation code on a farm road, a caja asking for the
+ * manager. Now the place is named when the sign-in is started, nothing is
+ * moved, and whatever an earlier version left in the other place is carried
+ * over once (written first, erased after).
+ */
+export const auth = (() => {
+  try {
+    return initializeAuth(app, {
+      persistence: [browserLocalPersistence, indexedDBLocalPersistence, browserSessionPersistence],
+    });
+  } catch {
+    // Already started on this page: the one there is.
+    return getAuth(app);
+  }
+})();
 
 export {
   onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
@@ -78,8 +99,25 @@ export {
   collection, collectionGroup, doc, getDoc, getDocs, setDoc, addDoc, updateDoc,
   deleteDoc, onSnapshot, query, where, orderBy, limit, startAfter,
   serverTimestamp, Timestamp, increment, arrayUnion, arrayRemove,
-  writeBatch, runTransaction, deleteField, FieldPath,
+  writeBatch, deleteField, FieldPath,
 };
+
+/**
+ * A transaction — a change that reads before it writes.
+ *
+ * The same as Firestore's own, with one thing written on a failure for want
+ * of internet: that nothing was saved. A plain write made offline is kept and
+ * sent later, and the screens say so («se guardará al reconectar»). A
+ * transaction is not: it needs the database there to read from, gives up
+ * after a few tries, and leaves nothing behind — and the same words under it
+ * sent a cashier away believing a balance had been corrected. `dbMessage`
+ * reads the mark.
+ */
+export const runTransaction = (database, work, options) => sdkTransaction(database, work, options)
+  .catch((error) => {
+    if (error?.code === 'unavailable') { try { error.unsaved = true; } catch { /* a frozen error: said the old way */ } }
+    throw error;
+  });
 
 /**
  * Creates an account without disturbing the one signed in here.
@@ -217,7 +255,11 @@ export const errorText = (error) =>
 export function dbMessage(error) {
   const code = String(error?.code || '');
   if (code === 'permission-denied') return t('No tienes permiso para hacer esto.');
-  if (code === 'unavailable') return t('Sin conexión. Los cambios se guardarán al reconectar.');
+  if (code === 'unavailable') {
+    return error.unsaved
+      ? t('Sin conexión: no se guardó. Inténtalo cuando vuelva el internet.')
+      : t('Sin conexión. Los cambios se guardarán al reconectar.');
+  }
   if (code === 'not-found') return t('El registro ya no existe.');
   /*
    * Firestore's daily free allowance, spent. It reads as a bug at the counter —

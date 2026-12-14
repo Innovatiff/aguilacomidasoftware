@@ -21,7 +21,7 @@
 
 import {
   db, auth, doc, collection, getDoc, getDocs, setDoc, updateDoc, onSnapshot, query, where, orderBy,
-  limit as qLimit, writeBatch, serverTimestamp, arrayUnion, deleteField, docData, listData, saved,
+  limit as qLimit, writeBatch, runTransaction, serverTimestamp, arrayUnion, deleteField, docData, listData, saved,
   createAccount, signInWithEmailAndPassword, openAside,
 } from '../firebase.js';
 import {
@@ -40,6 +40,22 @@ const tidy = (text) => String(text || '').trim().replace(/\s+/g, ' ');
 const sameName = (a, b) => tidy(a).toLowerCase() === tidy(b).toLowerCase();
 
 /* === The office ================================================================== */
+
+/**
+ * A change that has to start from what the record says this instant.
+ *
+ * A sheet in the office is filled in from what the caja was when the sheet
+ * was opened, and can stay open for a long time. In that time the caja's
+ * computer can be changed for another, or its shift closed by its cashier —
+ * and a write made from the sheet's old picture puts the old picture back:
+ * the computer that had been cut off was a caja again, a shift already closed
+ * and counted was closed a second time with the count thrown away. So these
+ * read first and write after, as one thing.
+ *
+ * Which needs the database there to ask: with no internet nothing is saved,
+ * and it is said in those words (see `runTransaction` in js/firebase.js).
+ */
+const fromNow = (work) => runTransaction(db, work);
 
 /** Every caja, by name. */
 export function watchCajas(onData, onError) {
@@ -80,24 +96,35 @@ export async function saveCaja(caja, author, others = []) {
     updatedAt: serverTimestamp(),
   };
 
-  const batch = writeBatch(db);
-  batch.set(ref, {
-    ...shared,
-    pin,
-    updatedByName: author?.name || '',
-    ...(caja.id ? {} : { createdAt: serverTimestamp(), device: null }),
-  }, { merge: true });
-  // Whole, not merged: what the computer reads is exactly this.
-  batch.set(doc(db, 'cajaKeys', ref.id), {
-    ...shared,
-    check: cajaCheck(ref.id, pin),
-    len: pin.length,
+  await fromNow(async (tx) => {
+    // The computer it is on *now* — not the one the sheet remembers. Writing
+    // the name onto the remembered one made that entry again when it had been
+    // deleted, and an entry is all it takes for an account to be a caja.
+    let entry = null;
+    if (caja.id) {
+      const now = await tx.get(ref);
+      if (!now.exists()) throw new Error(t('Esa caja ya no existe.'));
+      const email = now.data().device?.email || '';
+      if (email) {
+        const at = doc(db, 'cajaAccounts', email);
+        if ((await tx.get(at)).exists()) entry = at;
+      }
+    }
+    tx.set(ref, {
+      ...shared,
+      pin,
+      updatedByName: author?.name || '',
+      ...(caja.id ? {} : { createdAt: serverTimestamp(), device: null }),
+    }, { merge: true });
+    // Whole, not merged: what the computer reads is exactly this.
+    tx.set(doc(db, 'cajaKeys', ref.id), {
+      ...shared,
+      check: cajaCheck(ref.id, pin),
+      len: pin.length,
+    });
+    // The name it carries on that computer's entry too, for whoever reads the list.
+    if (entry) tx.update(entry, { cajaName: name });
   });
-  // The name it carries on that computer's entry too, for whoever reads the list.
-  if (caja.id && caja.device?.email) {
-    batch.set(doc(db, 'cajaAccounts', caja.device.email), { cajaName: name }, { merge: true });
-  }
-  await saved(batch.commit());
   return ref.id;
 }
 
@@ -112,11 +139,15 @@ export async function removeCaja(caja, openShifts = []) {
   if (openShifts.some((shift) => shift.cajaId === caja.id)) {
     throw new Error(t('Esta caja tiene un turno abierto. Ciérralo primero, para que lo cobrado quede en su reporte.'));
   }
-  const batch = writeBatch(db);
-  batch.delete(doc(db, 'cajas', caja.id));
-  batch.delete(doc(db, 'cajaKeys', caja.id));
-  if (caja.device?.email) batch.delete(doc(db, 'cajaAccounts', caja.device.email));
-  await saved(batch.commit());
+  await fromNow(async (tx) => {
+    // Whichever computer it is on at this moment is the one cut off with it.
+    const now = await tx.get(doc(db, 'cajas', caja.id));
+    const email = (now.exists() ? now.data().device?.email : '') || caja.device?.email || '';
+    tx.delete(doc(db, 'cajas', caja.id));
+    tx.delete(doc(db, 'cajaKeys', caja.id));
+    if (email) tx.delete(doc(db, 'cajaAccounts', email));
+    if (caja.device?.email && caja.device.email !== email) tx.delete(doc(db, 'cajaAccounts', caja.device.email));
+  });
 }
 
 /* --- At a caja's door: the manager, on a connection of her own ------------------- */
@@ -216,10 +247,18 @@ export async function linkThisComputer(aside, caja, author) {
 
 /** Cuts a caja's computer off: from the next thing it asks, it is nobody. */
 export async function unlinkComputer(caja) {
-  const batch = writeBatch(db);
-  if (caja.device?.email) batch.delete(doc(db, 'cajaAccounts', caja.device.email));
-  batch.set(doc(db, 'cajas', caja.id), { device: null, updatedAt: serverTimestamp() }, { merge: true });
-  await saved(batch.commit());
+  await fromNow(async (tx) => {
+    // The computer it is on now, which may not be the one the sheet was
+    // opened with: cutting off only the remembered one left the new one a
+    // working caja while the office showed none.
+    const ref = doc(db, 'cajas', caja.id);
+    const now = await tx.get(ref);
+    if (!now.exists()) throw new Error(t('Esa caja ya no existe.'));
+    const email = now.data().device?.email || '';
+    if (email) tx.delete(doc(db, 'cajaAccounts', email));
+    if (caja.device?.email && caja.device.email !== email) tx.delete(doc(db, 'cajaAccounts', caja.device.email));
+    tx.update(ref, { device: null, updatedAt: serverTimestamp() });
+  });
 }
 
 /** The shifts that are open right now, on every caja. */
@@ -252,17 +291,27 @@ export function watchShiftReceipts(shiftId, onData, onError) {
  */
 export async function closeShiftFromOffice(shift, author) {
   const receipts = await shiftReceipts(shift.id);
-  const closedMs = Date.now();
-  const report = shiftReport({ ...shift, closedMs }, receipts);
-  await saved(updateDoc(doc(db, 'cajaShifts', shift.id), {
-    status: 'closed',
-    closedAt: serverTimestamp(),
-    closedMs,
-    closedBy: 'office',
-    closedByName: author?.name || '',
-    counted: null,
-    totals: shiftTotals(report),
-  }));
+  const ref = doc(db, 'cajaShifts', shift.id);
+  await fromNow(async (tx) => {
+    // Only one that is still open. The sheet this is pressed on shows the
+    // shift as it was when it was opened; closed since by its own cashier,
+    // with the drawer counted, it must not be closed again over that.
+    const now = await tx.get(ref);
+    if (!now.exists()) throw new Error(t('Ese turno ya no existe.'));
+    const fresh = { id: now.id, ...now.data() };
+    if (fresh.status !== 'open') throw new Error(t('Ese turno ya estaba cerrado: lo cerró su caja. No se cambió nada.'));
+    const closedMs = Date.now();
+    const report = shiftReport({ ...fresh, closedMs }, receipts);
+    tx.update(ref, {
+      status: 'closed',
+      closedAt: serverTimestamp(),
+      closedMs,
+      closedBy: 'office',
+      closedByName: author?.name || '',
+      counted: null,
+      totals: shiftTotals(report),
+    });
+  });
 }
 
 /** Whether a refusal means the rules for the cajas are not published yet. */

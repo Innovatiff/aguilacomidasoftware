@@ -326,7 +326,7 @@ export function renderCajas() {
               onClick: async () => {
                 if (!await confirm({
                   title: t('Quitar la computadora de {name}', { name: caja.name }),
-                  message: t('Esa computadora deja de ser una caja en cuanto tenga internet: ya no abre con el PIN ni puede cobrar. Para volver a usarla hay que activarla otra vez desde ella.'),
+                  message: t('Esa computadora deja de ser una caja en cuanto tenga internet: ya no abre con el PIN ni puede cobrar. Para volver a usarla hay que activarla otra vez desde ella. Si cobró algo sin internet y todavía no lo ha subido, esos pagos se pierden: conéctala primero y espera a que suban.'),
                   confirmLabel: t('Sí, quitarla'), tone: 'danger', icon: 'ban',
                 })) return;
                 try {
@@ -343,7 +343,7 @@ export function renderCajas() {
               onClick: async () => {
                 if (!await confirm({
                   title: t('Eliminar {name}', { name: caja.name }),
-                  message: t('Se borra la caja, su PIN y su computadora. Sus cortes y los recibos que cobró se quedan.'),
+                  message: t('Se borra la caja, su PIN y su computadora. Sus cortes y los recibos que cobró se quedan. Si su computadora cobró algo sin internet y todavía no lo ha subido, esos pagos se pierden: conéctala primero y espera a que suban.'),
                   confirmLabel: t('Sí, eliminarla'), tone: 'danger', icon: 'ban',
                 })) return;
                 try {

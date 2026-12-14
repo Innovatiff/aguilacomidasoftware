@@ -68,7 +68,27 @@ export function t(text, vars) {
     if (found !== undefined) out = found;
     else if (/[a-záéíóúñ]/i.test(out)) missing.add(out);
   }
-  return vars ? fill(out, vars) : out;
+  return vars ? polished(fill(out, vars)) : out;
+}
+
+/**
+ * Two things a sentence with a time of day in it gets wrong by itself, put
+ * right in one place for every sentence there is and will be:
+ *
+ *   «a las 1:05 p.m.» — one o'clock is "la una": a la 1:05, desde la 1:05.
+ *     Every other hour is "las". The vans leave around one, so it was on
+ *     somebody's screen most days.
+ *   «Terminó a las 11:40 a.m..» — a time ends in its own full stop, and a
+ *     sentence that ends with the time does not need a second one.
+ *
+ * Only looked for where a value was put into a sentence, and only when the
+ * tell-tale letters are there at all.
+ */
+function polished(out) {
+  let said = out;
+  if (said.includes('.m..')) said = said.replace(/([ap])\.m\.\.(?!\.)/g, '$1.m.');
+  if (said.includes(' las 1:')) said = said.replace(/ las (1:\d\d)/g, ' la $1');
+  return said;
 }
 
 // A fortnight as receipts have it written: "12 – 25 mar", "28 feb – 13 mar".

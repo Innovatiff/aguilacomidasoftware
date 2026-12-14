@@ -2203,6 +2203,245 @@ el botón que sale la primera vez.
 > registrar ranchos o dar de alta clientes **no** requiere republicar nada: eso
 > se escribe desde el panel.
 
+### Versión 95: un día sin entregas se dice, y una revisión de todo el sistema
+
+Empezó con una captura: la app de Entregas, un domingo en la noche, con las dos
+libretas en **«0 paradas hoy · 0 bolsas · 0 comidas»**. No se había perdido
+nada. La cocina sirve de lunes a sábado, así que el conteo del domingo —el que
+publican las computadoras de la cocina para los teléfonos— estaba vacío, y la
+pantalla lo mostraba con tres ceros y ni una palabra. Leído en un teléfono,
+eso es una app descompuesta.
+
+**Ahora un día sin entregas se dice, con lo que sale después:**
+
+```
+Libreta 1
+Hoy no hay entregas en esta libreta.
+┌ Próxima entrega: mañana, lunes ┐
+│  62 paradas   80 bolsas   240 comidas │
+```
+
+- **En el teléfono** (Inicio de Entregas), en lugar de los ceros. Los tres
+  botones de cada libreta siguen exactamente como estaban.
+- **En «Entregar»**: «Hoy esta libreta no lleva pedidos. Próxima entrega:
+  mañana, lunes.»
+- **En el panel**, Entregas → Hoy: «Sin entregas hoy» y la misma línea, en
+  lugar de «Sin salir · 0 paradas · 0 bolsas».
+- **En Empaque**, la tarjeta de una libreta con sus casas pero sin nadie que
+  coma hoy decía «Sin ubicaciones asignadas». Dice «Hoy no come nadie de esta
+  libreta».
+- Si la siguiente entrega no es mañana —un sábado, para una libreta que no
+  sale en sábado— dice el día: «Próxima entrega: lunes 28 de diciembre».
+
+**De dónde sale «lo que sigue».** Un teléfono de reparto no puede leer a los
+clientes; sólo sabe lo que la cocina le publica. Hasta ahora eso era el conteo
+de hoy. Las computadoras de la oficina y de la cocina publican además, por
+libreta, **los totales de los siete días que siguen**
+(`deliveryDays/ahead_{lineId}`, `loadsAhead` en `js/lib/route.js`): cuántas
+paradas, personas, comidas y bolsas, y nada más. Se cuenta con la gente como
+va a estar ese día (`servedOn` en `js/data/store.js`): sin quien ya tuvo su
+último día, y con lo que el **Programador** tiene para los días de en medio ya
+hecho (`clientsBy` en `js/lib/schedule.js`) — «dos comidas desde el lunes»
+está en el lunes de esa cuenta. Es lo que se sabe hoy: el conteo de cada día
+lo sigue haciendo esa mañana, y ése manda.
+
+- **Un domingo en que nadie abre una computadora** el teléfono lo dice igual:
+  lo dejaron escrito las del sábado.
+- **Un día de trabajo, antes de que abra la cocina**, sigue diciendo «La
+  cocina todavía no publica lo que lleva hoy cada parada»: lo previsto no se
+  hace pasar por el conteo de la mañana.
+- **No hay reglas nuevas que publicar.** Vive con los días, bajo un nombre que
+  ningún día puede tener, y las reglas que ya cuidan `deliveryDays` lo cuidan:
+  la cocina escribe, el teléfono sólo lee.
+
+**El conteo ya no se pisa con lo que una computadora recuerda.** Buscando por
+qué podía salir un cero apareció otra manera: una computadora que se quedó
+prendida y amanece sin internet recuerda a la gente de ayer y ningún conteo de
+hoy, y escribía el suyo — que caía encima del bueno al volver el internet.
+Ahora espera la palabra de la base de datos antes de escribir
+(`{ fresh: true }` en `watchDay`), y una que no pudo leer a los clientes no
+publica nada (antes: una lista que no se pudo leer es una lista vacía, y el
+conteo decía que hoy no come nadie).
+
+#### La revisión
+
+Con eso se revisaron las cuatro apps de punta a punta, buscando lo mismo: lo
+que sólo falla un día que las pruebas no veían. La gente de las pruebas comía
+los siete días, y las pruebas corrían el día que tocara; ahora pueden mover el
+reloj de la página (`clock` en `tests/e2e/harness.mjs`) y hay una, entera,
+para el domingo. Lo que salió y quedó corregido:
+
+**Empaque y libretas**
+
+- **Tomar una casa nueva para una libreta dejaba sin libreta a las otras casas
+  nuevas de esa farma.** Una casa que nadie ha puesto en una libreta se empaca
+  con el resto de su farma, mientras la farma esté en una sola. Al tomar una
+  —desde «Organizar libreta» o desde «Escoger sus ubicaciones»— la farma
+  quedaba en las dos, y las demás casas nuevas, en ninguna: su gente no se
+  empacaba hasta que alguien veía el aviso. Ahora quedan escritas en la
+  libreta que las estaba empacando (`keepAdopted`).
+- Guardar «Escoger sus ubicaciones» ya no tira la clave de una casa que se
+  borró, que podía ser lo único que ataba la farma a esa libreta.
+- El **Tablero de hoy** que se queda abierto de noche se cierra solo al
+  cambiar el día (mostraba lo de ayer con la gente de hoy) y ya no escribe su
+  «visto» de ayer encima del de hoy.
+- La nota **de hoy** de un cliente sale también en la pantalla de empaque, no
+  sólo en la etiqueta; y «Quitar la de hoy» la quita, en vez de sólo vaciar el
+  cuadro.
+- Un usuario apagado ya no cuenta como «número repetido» ni alarga el teclado.
+
+**Programador**
+
+- **Dos cambios temporales seguidos dejaban a la persona en el primero, para
+  siempre.** «2 comidas del 14 al 20» y luego «3 comidas del 21 al 27»: el 28
+  quedaba en 2, y así se cocinaba y se cobraba. Lo que termina ayer ahora se
+  regresa *antes* de aplicar lo que empieza hoy.
+- Un «empieza el lunes» ya no reactiva a quien la oficina dio de baja antes de
+  ese lunes.
+- Quien iba a empezar el 21 y entra antes (cancelando su inicio programado, o
+  con un «vuelve a estar activo») empieza ese día también para el cobro: su
+  primera quincena ya no se queda sin facturar.
+- «Cancelar» e «Intentar otra vez» miran cómo está el cambio *en ese momento*:
+  desde una ventana vieja se podía «cancelar» algo ya hecho (y no regresaba
+  nunca) o repetir una deuda o un pago.
+- Un cambio que se hizo un día tarde (nadie abrió el domingo) sale en
+  Novedades el día que se hizo; y dar de baja a alguien que ya estaba en pausa
+  ya no anuncia «−2 comidas hoy».
+
+**Cajas**
+
+- **Una caja bloqueada se podía operar con el teclado.** El teclado del PIN
+  tapaba el mostrador para el ratón, pero con Tabulador y la barra espaciadora
+  se llegaba a los botones de abajo: «Cerrar turno», «Cobrar». Ahora lo que
+  queda debajo es inerte —ni foco, ni teclas, ni clics— y el mostrador mismo
+  no empieza nada mientras está tapado.
+- El bloqueo automático también corre a medio «Cerrar turno» y en la pregunta
+  del fondo.
+- «Cerrar este turno desde aquí», en la oficina, ya no vuelve a cerrar (y deja
+  sin conteo) un turno que su cajera cerró mientras la ventana estaba abierta.
+- Guardar, quitar la computadora o eliminar una caja desde una ventana vieja
+  ya no devuelve a la vida la computadora que se había quitado.
+- **Historial de pagos sin internet** dice que sólo muestra lo que esa
+  computadora recuerda; antes decía «Ninguno registrado».
+- Un pago que se cobró sin internet y luego se **repartió** ya no sale en el
+  corte como «pago cancelado».
+- El último corte queda recordado en cuanto se cierra el turno (no hasta tocar
+  «Listo»), dos ventanas de la misma caja ya no abren dos turnos, y «Cerrar
+  turno» abierto antes de que lleguen los pagos ya no se queda en «Leyendo…».
+- Las tres preguntas que desconectan una computadora avisan que lo que cobró
+  sin internet y no ha subido se pierde.
+- Al volver de un descanso, la nota de «volvió» se escribe en el instante del
+  PIN. Si la página se recargaba en ese mismo instante, no alcanzaba a
+  guardarse: la oficina seguía viendo esa caja «Bloqueada» mientras cobraba, y
+  el corte contaba un descanso sin fin. El mostrador lo vuelve a decir solo.
+
+**Entregas**
+
+- Un recorrido de **otro día** ya no se anuncia en Inicio («Hay un recorrido
+  sin terminar…», con «Seguir el recorrido» como botón grande, que abría un
+  recorrido vacío).
+- Arrastrar una parada en «Ver la ruta» mientras llega cualquier dato ya no
+  guarda el orden a medio arrastrar.
+- «La camioneta salió» se anota cuando sale *de la cocina*, no por abrir
+  «Entregar» lejos de ella; y una vez por día.
+- A medianoche con la pantalla prendida el teléfono vuelve a pedir el PIN.
+- El código del enlace de activación se usa una sola vez (después de
+  «Desactivar este teléfono» se reactivaba solo).
+- El mapa que gira, en un teléfono al que tumba la página, descansa los tres
+  días que debía en vez de volver a intentarlo cada dos aperturas.
+- «Mejor orden aplicado» se quita cuando el orden se cambia a mano o por un
+  recorrido; la lista de «Todas las paradas» se actualiza estando abierta; un
+  PIN de cinco dígitos con mala señal ya no se queda sin comprobar.
+
+**Oficina**
+
+- La ficha de un cliente borrado dice «Este cliente ya no existe» (era una
+  rueda que no paraba).
+- El buscador de Libreta y de Ranchos ya no pierde el cursor cada vez que
+  llega un pago.
+- Una deuda no se guarda con el año a medio escribir (el año 26).
+- Un mensaje sin leer de alguien cuya ficha se borró ya no deja un «1» que
+  nadie puede quitar; y un mensaje no se marca leído mientras se lee más
+  arriba.
+- Mover el día de pago hacia atrás ya no marca a la persona como «Pago por
+  adelantado».
+- Quitar una deuda vuelve a preguntar a la base de datos si de verdad no tiene
+  pagos.
+- Sin internet, lo que necesita leer antes de escribir (corregir un saldo)
+  dice «no se guardó», no «se guardará al reconectar».
+
+**Para todas**
+
+- **Recargar una app justo cuando abre podía cerrar la sesión.** Quién está
+  dentro se guardaba en dos pasos: la sesión arrancaba guardada en un lugar
+  del navegador y enseguida se le pedía pasarse a otro. En cada apertura se
+  copiaba, se borraba y se volvía a copiar, y por un momento no estaba en
+  ninguno de los dos. Una página recargada en ese momento —una actualización
+  que entra justo después de abrir, un segundo «jalar para actualizar»— volvía
+  sin sesión: un teléfono de reparto pidiendo su código de activación a media
+  ruta, una caja pidiendo a la gerente, la cocina su contraseña. Ahora el
+  lugar se dice al arrancar (`initializeAuth` en `js/firebase.js`), no se
+  mueve nada, y quien ya estaba dentro sigue dentro. Lo mismo en la app de los
+  clientes (su versión 39).
+- Una actualización que se baja a medias (señal a ratos) ya no reemplaza la
+  copia completa que el teléfono tenía para trabajar sin señal (`sw.js`).
+- Palabras: «1 parada guardada», «1 comida/día», «Espera 1 segundo», «a la
+  1:05 p.m.», «Terminó a las 11:40 a.m.» con un solo punto, y otra veintena de
+  frases que no concordaban con su número.
+
+#### Lo que quedó anotado, sin tocar
+
+Son decisiones de la cocina, o cambios que hay que hacer con calma y avisando,
+no arreglos:
+
+- **Las cuentas no piden correo verificado.** Quien conozca una dirección que
+  está en Equipo (o en la ficha de un cliente) y todavía no tiene cuenta puede
+  crearla y entrar como esa persona. Mientras las cuentas se den de alta en
+  Authentication *antes* de agregarlas, no pasa. Cerrarlo del todo es pedir
+  verificación en las reglas, y eso deja fuera a todos hasta que verifiquen.
+- **Una computadora de caja que se quita con cobros sin subir** los pierde. Ya
+  avisa; para que no se pierdan habría que «retirarla» en vez de borrarla
+  (reglas nuevas).
+- **Un cambio de plan a media quincena** se cobra completo con el plan del
+  último día de la quincena. Es la regla escrita (ver *Versión 86*).
+- **La app de los clientes** no muestra como deuda una quincena terminada que
+  todavía no tiene factura.
+- Una pantalla abierta sólo se entera de una versión nueva cuando cambia
+  `sw.js`; y con señal muy débil la app espera a la red aunque tenga todo
+  guardado.
+
+#### Para quien mantiene
+
+- `tests/e2e/descanso.e2e.mjs`: un domingo, un sábado en que una libreta sale
+  y la otra no, un lunes antes y después de abrir la cocina, una computadora
+  que arranca sin internet, y lo mismo en inglés.
+- `tests/unit/ahead.test.mjs`, `tests/unit/packing.test.mjs` y
+  `tests/unit/words.test.mjs` (la una es «a la 1:08»: una prueba del panel
+  buscaba «Salió a las» y sólo fallaba entre la una y las dos).
+- `worker.e2e.mjs` recarga el teléfono doce veces seguidas, en cada momento de
+  su arranque, y comprueba que la sesión nunca se borra de donde se guarda;
+  `caja.e2e.mjs` deja un turno diciendo «bloqueado» mientras la página no
+  está —como en el momento de una recarga— y espera a que el mostrador, al
+  volver, lo corrija. Las dos cosas salieron al correr todo junto: ninguna
+  prueba las buscaba.
+- Las pruebas de punta a punta ya no fallan por correr a caballo de la
+  medianoche: la que empezaría en los últimos diez minutos del día espera al
+  siguiente (`clearOfMidnight`). Salió en la primera de las tres corridas
+  completas de esta versión, que arrancó la de cajas a las 11:58 p.m.
+- En `worker.e2e.mjs`, la prueba del cuadro de mapa «guardado hace más de un
+  mes» envejecía *el primero que el teléfono guardó*. Cuál es el primero
+  depende de la suerte de la red, y a veces era uno de los cuadros anchos que
+  la pantalla sólo pide mientras los otros tardan: no lo volvía a pedir, y la
+  prueba fallaba una de cada tantas. Ahora escoge uno que la pantalla pide
+  cada vez que abre.
+- En `caja.e2e.mjs`, la prueba del Tabulador pedía que el foco quedara
+  *siempre* en un botón del teclado del PIN. Cuando el teclado se vuelve a
+  dibujar (llega la confirmación del bloqueo) el botón que tenía el foco se
+  reemplaza y, por un instante, no lo tiene nada. Lo que no puede pasar es
+  que lo tenga el mostrador, y eso es lo que ahora comprueba.
+- El reloj de una página de prueba se mueve con `open(site, { clock: {
+  weekday: 0, hour: 22 } })`; sólo se mueve el de la página, no el de la base.
+
 ---
 
 ## Cómo está organizado
@@ -2548,6 +2787,12 @@ deliveryDays/{día}_{lineId}      -- la entrega de una libreta en un día
   courier { name, packerId }, startedAt, finishedAt
   done { parada: { at, by, lat, lng, acc } }   -- lo que hizo el teléfono
 
+deliveryDays/ahead_{lineId}      -- lo que esa libreta lleva los siete días que siguen
+  kind: 'ahead', lineId, lineName
+  from                           -- el día en que se contó
+  days { 'AAAA-MM-DD': { stops, people, plates, bags } }, at, by
+                                 -- lo escribe el panel; el teléfono sólo lo lee
+
 cajas/{id}                       -- una caja de la tienda, como la lleva la oficina
   name, pin, active
   autoLock (minutos; 0 = nunca), askFloat, askCount
@@ -2647,7 +2892,7 @@ npm install      # sólo la primera vez
 npm test
 ```
 
-397 pruebas cubren lo que cada quien puede y no puede hacer: que un cliente no
+406 pruebas cubren lo que cada quien puede y no puede hacer: que un cliente no
 alcance a otro —ni siquiera al de su misma ubicación—, que no pueda tocar sus
 facturas, la lista de precios ni las condiciones de su rancho, que nadie se
 agregue solo a `staff` ni reapunte su correo, que un recibo no se pueda editar
@@ -2658,9 +2903,10 @@ haga el trabajo del mostrador y nada más. Ver `tests/rules/README.md`.
 ### Las otras pruebas
 
 ```sh
-node --test tests/unit/*.test.mjs        # la aritmética de las rutas, el camino aprendido, el proveedor de mapas, el PIN, la lista del service worker, la descripción del mapa que gira, las cajas y la cuenta de un turno
+node --test tests/unit/*.test.mjs        # la aritmética de las rutas, el camino aprendido, el proveedor de mapas, el PIN, la lista del service worker, la descripción del mapa que gira, las cajas y la cuenta de un turno, lo que sigue en la semana y las casas de una libreta
 tests/e2e/run.sh caja.e2e.mjs            # las cajas, de punta a punta: la oficina las registra, una computadora se activa, PIN, cobrar, historial, bloqueo, corte
 tests/e2e/run.sh entregas.e2e.mjs        # la app de entregas, de punta a punta
+tests/e2e/run.sh descanso.e2e.mjs        # un día sin entregas: domingo, un sábado en que sale una sola libreta, lunes antes de abrir la cocina
 tests/e2e/run.sh mapas.e2e.mjs           # la clave de Esri: satélite, caminos y mejor orden por carretera
 tests/e2e/run.sh gira.e2e.mjs            # el mapa que gira: cuándo se usa, hacia dónde mira, y cuándo entra el de antes
 tests/e2e/run.sh panel.e2e.mjs           # Entregas desde el panel
@@ -2678,6 +2924,12 @@ emuladores y el SDK) y Playwright con Chromium. El proveedor de mapas tampoco
 es el de verdad: sus direcciones las contesta uno simulado
 (`tests/esri-fake.mjs`) que conoce una clave buena, una que no reconoce y una
 creada sin el permiso de rutas, y que apunta cada pregunta que recibe.
+
+Cada guion toma el día al arrancar, y las páginas lo leen de su propio reloj:
+uno que cruza la medianoche de la cocina ve dos días —un turno de caja
+«abierto desde ayer», una ruta «de otro día»— y falla sin que nada esté mal.
+Por eso uno que empezaría en los últimos diez minutos del día espera al día
+siguiente antes de empezar (`clearOfMidnight` en `tests/e2e/harness.mjs`).
 
 Tampoco el servicio de calles del mapa que gira. En todas las pruebas menos
 las que tratan de él, los teléfonos son teléfonos a los que se les dijo que

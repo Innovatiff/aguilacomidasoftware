@@ -429,7 +429,9 @@ async function pickDates(range) {
   const measure = () => {
     if (!from.value || !to.value) { note.textContent = ''; return; }
     const picked = customRange(from.value, to.value);
-    note.textContent = t('Son {days}: {span}.', { days: plural(spanOf(picked), 'día', 'días'), span: rangeSpan(picked) });
+    note.textContent = spanOf(picked) === 1
+      ? t('Es 1 día: {span}.', { span: rangeSpan(picked) })
+      : t('Son {days}: {span}.', { days: plural(spanOf(picked), 'día', 'días'), span: rangeSpan(picked) });
   };
   from.addEventListener('change', measure);
   to.addEventListener('change', measure);
@@ -745,7 +747,9 @@ const LISTS = {
     unit: ['rancho', 'ranchos'],
     icon: 'farm',
     count: (r) => r.farms.length,
-    note: (r) => t('Cuánto entró de cada uno de los {count} ranchos', { count: number(r.farms.length) }),
+    note: (r) => (r.farms.length > 1
+      ? t('Cuánto entró de cada uno de los {count} ranchos', { count: number(r.farms.length) })
+      : t('Cuánto entró de cada rancho')),
     empty: { icon: 'farm', title: t('Sin movimiento por rancho'), text: t('No hubo pagos ni facturas en este periodo.') },
     print: (rows) => ({
       columns: [t('Rancho'), t('Pagaron'), t('Cobrado'), t('Facturado')],
@@ -781,7 +785,9 @@ const LISTS = {
     count: (r) => (r.buckets.length > 1 ? r.buckets.length : 0),
     onlyWhenSome: true,
     note: (r) => t('Cómo fue cada {unit} del periodo', { unit: t(BUCKET_WORD[r.buckets[0]?.grain] || 'día') }),
-    empty: { icon: 'chart', title: t('Un solo día'), text: t('Este periodo es un día; no hay nada que comparar.') },
+    // Only a span of several days gets here (one day has no row on the menu),
+    // so what there is to say about an empty one is that nothing happened.
+    empty: { icon: 'chart', title: t('Sin movimiento'), text: t('No hubo pagos ni facturas en este periodo.') },
     print: (rows) => ({
       columns: [t('Periodo'), t('Pagos'), t('Cobrado'), t('Facturado')],
       body: rows.map((row) => [
@@ -1207,9 +1213,11 @@ function movesBody(view) {
         : { icon: 'clock', title: t('No hubo movimientos'), text: t('Prueba con otro periodo arriba.') }),
 
     shown.length > state.shown
-      ? button(t('Ver {count} más (faltan {left})', {
-        count: number(Math.min(MOVES_PAGE, shown.length - state.shown)), left: number(shown.length - state.shown),
-      }), {
+      ? button(shown.length - state.shown === 1
+        ? t('Ver 1 más (falta 1)')
+        : t('Ver {count} más (faltan {left})', {
+          count: number(Math.min(MOVES_PAGE, shown.length - state.shown)), left: number(shown.length - state.shown),
+        }), {
         variant: 'secondary', size: 'lg', block: true,
         onClick: () => { state.shown += MOVES_PAGE; refreshMoves(view); },
       })

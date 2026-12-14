@@ -168,11 +168,25 @@ const HOUSEKEEPING = new Set(['open', 'lock', 'unlock', 'close']);
  * @param {object} [options]
  * @param {number} [options.now]  until when an open shift is measured
  */
+/**
+ * Whether a cancellation is only the first half of spreading a payment that
+ * had been kept whole: marked as such, or — the ones written before the mark
+ * existed — saying so in its note, in the words `spreadHeld` has always used.
+ */
+const isRespread = (row) => row?.respread === true
+  || /^Se repartió en sus quincenas\b/.test(String(row?.note || ''));
+
 export function shiftReport(shift, receipts, { now = Date.now() } = {}) {
   const all = [...(receipts || [])].sort((a, b) => msOf(a.at) - msOf(b.at));
   const voids = all.filter((row) => row.reversalOf);
   const voided = new Set(voids.map((row) => row.reversalOf));
-  const taken = all.filter((row) => !row.reversalOf && Number(row.amount) > 0);
+  // A payment taken with no internet is kept whole, and the office later
+  // spreads it onto the fortnights it was for — which the books do by
+  // cancelling it and taking the same money again (`spreadHeld`). Nothing
+  // went back to anybody: on a corte it is one payment, not a payment and a
+  // cancelled one.
+  const respread = new Set(voids.filter(isRespread).map((row) => row.reversalOf));
+  const taken = all.filter((row) => !row.reversalOf && Number(row.amount) > 0 && !respread.has(row.id));
   const live = taken.filter((row) => !voided.has(row.id));
   const gone = taken.filter((row) => voided.has(row.id));
 

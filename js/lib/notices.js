@@ -85,7 +85,11 @@ export function novedades({
       items.push({
         kind, client, on: entry.on,
         at: Number(entry.at) || startOf(entry.on),
-        plates: !today ? 0 : kind === 'volvio' || kind === 'empieza' ? plates(client) : -plates(client),
+        // Somebody already on pause who is marked «Ya no pide» was not
+        // eating: nothing comes off today's food for them. `was` is what they
+        // were until this change; the oldest entries do not carry it.
+        plates: !today ? 0 : kind === 'volvio' || kind === 'empieza' ? plates(client)
+          : (entry.was && entry.was !== 'active' ? 0 : -plates(client)),
         line: kind === 'volvio' || kind === 'empieza' ? where(client) : null,
       });
     }
@@ -111,7 +115,11 @@ export function novedades({
     });
   }
   for (const set of scheduled) {
-    if (set.on !== day || !['active', 'done'].includes(set.state) || set.result?.skipped) continue;
+    // By the day it was carried out, which is usually its own — and when no
+    // computer was open that day (a Sunday), the morning after: the kitchen
+    // finds out the day the food changes, not never.
+    const carried = dayOf(set.appliedAt) || set.on;
+    if (carried !== day || !['active', 'done'].includes(set.state) || set.result?.skipped) continue;
     if (!isClientChange(set.kind) || ['status', 'start', 'info'].includes(set.kind) || !set.before) continue;
     const client = byId.get(set.clientId);
     if (!client) continue;

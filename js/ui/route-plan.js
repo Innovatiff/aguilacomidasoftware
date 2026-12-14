@@ -26,6 +26,7 @@ import {
   anyMatrix, knownMatrix, measureDrives, canAskRoads,
 } from '../data/roads.js';
 import { mapKey } from '../data/map-provider.js';
+import { daysBetween, weekdayName, formatDay } from '../lib/dates.js';
 import { t } from '../lib/i18n.js';
 
 /* --- Words -------------------------------------------------------------------- */
@@ -44,6 +45,14 @@ export function driveWords(seconds) {
   const rest = minutes % 60;
   return rest ? `${hours} h ${rest} min` : `${hours} h`;
 }
+
+/**
+ * When a libreta goes out next, read on `from`: "Próxima entrega: mañana,
+ * lunes" · "Próxima entrega: martes 15 de diciembre".
+ */
+export const nextDeliveryWords = (day, from) => (daysBetween(from, day) === 1
+  ? t('Próxima entrega: mañana, {weekday}', { weekday: weekdayName(day) })
+  : t('Próxima entrega: {weekday} {date}', { weekday: weekdayName(day), date: formatDay(day) }));
 
 const sourceWords = (source) => {
   if (source === 'road') return t('por carretera');
@@ -130,6 +139,7 @@ export function routePlan(props) {
   let busy = false;
   let trouble = '';        // why the last search could not be measured by road
   let stopSort = null;
+  let owed = false;        // a redraw asked for while a stop was being dragged
 
   const node = h('div.rp.stack.stack-4');
 
@@ -340,6 +350,7 @@ export function routePlan(props) {
   }
 
   function draw() {
+    owed = false;
     stopSort?.();
     stopSort = null;
 
@@ -374,8 +385,13 @@ export function routePlan(props) {
       stopSort = sortable(list, {
         onChange: (keys) => {
           found = null;
-          now.onSave?.({ order: keys });
+          // An order put by hand is no longer the one that was suggested: the
+          // note of its kilometres goes with it, or the card went on saying
+          // «Mejor orden aplicado: 12.4 km» about a route nobody drives.
+          now.onSave?.({ order: keys, optimized: null });
         },
+        // What arrived while a stop was being carried is drawn once it lands.
+        onEnd: () => { if (owed) draw(); },
       });
     }
   }
@@ -389,6 +405,10 @@ export function routePlan(props) {
       const before = signature(now.stops, now.kitchen);
       now = { ...now, ...next };
       if (signature(now.stops, now.kitchen) !== before) { found = null; showing = 'now'; }
+      // A stop in somebody's fingers is not taken out of them because a van
+      // confirmed a delivery or the counter took a payment: the list is drawn
+      // again when the stop is let go.
+      if (stopSort?.dragging?.()) { owed = true; return; }
       draw();
     },
   };

@@ -238,10 +238,13 @@ let browser = null;
  *                                 Off by default: the phone is one told to use the map with north up.
  * @param {boolean}  [how.touch]   true: a screen that is touched, as a phone's is — fingers, not a mouse
  * @param {Function[]} [how.init]  run in the page before anything of the app, at every load
+ * @param {object}   [how.clock]   `{ weekday, hour, minute, weeks }`: the page's clock says it is the
+ *                                 next such day at that time, kitchen time, and runs from there (`clockOffset`)
  */
 export async function open(site, {
   path: where = '/entregas', viewport = { width: 390, height: 844 }, gps = { lat: 42.05, lng: -82.6, acc: 6 },
   lang = 'es', offlineHosts = [], map = true, worker = false, userAgent = '', vector = false, touch = false, init = [],
+  clock = null,
 } = {}) {
   browser = browser || await chromium.launch({
     // A second lock under the routing below: no name but this machine's is
@@ -383,6 +386,8 @@ export async function open(site, {
     errors.push(`console: ${text}`);
   });
   await page.addInitScript((choice) => { try { localStorage.setItem('aguila.lang', choice); } catch { /* fine */ } }, lang);
+  // Another day, for the whole of the page: before anything of the app asks what day it is.
+  if (clock) await page.addInitScript(shiftedClock, clockOffset(clock));
   for (const script of init) await page.addInitScript(script);
   // A phone told to use the map with north up (the app's own menu), unless the script is about the other one.
   if (!vector) {
@@ -401,6 +406,8 @@ export async function open(site, {
     sheet: () => page.locator('.scrim:not(.scrim--closing) .sheet').last(),
     toasts: async () => page.locator('.toast').allInnerTexts(),
     moveTo: (lat, lng, acc = 6) => context.setGeolocation({ latitude: lat, longitude: lng, accuracy: acc }),
+    /** From the next load on, the page's clock is this many ms further on: left on overnight, it is tomorrow. */
+    later: (ms) => page.addInitScript(shiftedClock, ms),
     /** A farm road: `signal(false)` and nothing outside the phone answers; `signal(true)` and it is back. */
     signal: async (on) => { signal.down = !on; await context.setOffline(!on); },
     close: () => context.close(),
@@ -409,6 +416,47 @@ export async function open(site, {
 
 /** Today as the app's pages see it: the browsers here are set to the kitchen's time zone. */
 export const todayKey = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto' }).format(new Date());
+
+/* --- Another day ------------------------------------------------------------------ */
+
+/*
+ * What a screen says depends on the day it is — a kitchen that serves Monday
+ * to Saturday has a Sunday every week — and a script that can only run "today"
+ * checks the Sundays one day in seven. So a page can be opened with its clock
+ * moved: `open(site, { clock: { weekday: 0, hour: 10 } })` is the next Sunday
+ * at ten, kitchen time, and the clock runs on from there. Only the page's own
+ * idea of the time moves; the database's stays where it is.
+ */
+
+const ZONE = 'America/Toronto';
+
+/** How far to move a clock so it is that weekday (0 = Sunday) and time in the kitchen, `weeks` weeks on. */
+export function clockOffset({ weekday, hour = 10, minute = 0, weeks = 0 }) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: ZONE, weekday: 'short', hour: 'numeric', minute: 'numeric', hour12: false,
+  }).formatToParts(new Date()).map((part) => [part.type, part.value]));
+  const today = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(parts.weekday);
+  const days = ((weekday - today + 7) % 7) + 7 * weeks;
+  const minutes = (hour * 60 + minute) - ((Number(parts.hour) % 24) * 60 + Number(parts.minute));
+  return days * 86400000 + minutes * 60000;
+}
+
+/** The day ("YYYY-MM-DD") a page opened with that clock believes it is; `plus` days after it. */
+export const dayAt = (clock, plus = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: ZONE })
+  .format(new Date(Date.now() + clockOffset(clock) + plus * 86400000));
+
+/** Run in the page: `Date` moved by `offset` ms, and running. */
+function shiftedClock(offset) {
+  const Real = Date;
+  function Shifted(...args) {
+    if (!new.target) return new Real(Real.now() + offset).toString();
+    return Reflect.construct(Real, args.length ? args : [Real.now() + offset], new.target);
+  }
+  Object.setPrototypeOf(Shifted, Real);
+  Shifted.prototype = Real.prototype;
+  Shifted.now = () => Real.now() + offset;
+  globalThis.Date = Shifted;
+}
 
 export const closeBrowser = async () => { await browser?.close(); browser = null; };
 
@@ -447,3 +495,28 @@ export async function until(probe, { ms = 6000, every = 100 } = {}) {
     await sleep(every);
   }
 }
+
+/* --- One day to a script ------------------------------------------------------------- */
+
+/**
+ * A script takes the day when it starts (`todayKey()`), and the pages take it
+ * from their own clock as they go. One that straddles midnight in the
+ * kitchen's time zone sees two days — a caja's shift "left open yesterday", a
+ * route "of another day" — and fails with nothing wrong in the code. The
+ * longest script runs about five minutes: one that would start in the last
+ * ten of the day waits for the next day instead.
+ *
+ * Here, as this file is loaded: before the script that loads it has asked
+ * what day it is.
+ */
+async function clearOfMidnight() {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: ZONE, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const of = (type) => Number(parts.find((part) => part.type === type)?.value) || 0;
+  const left = 24 * 3600 - (of('hour') * 3600 + of('minute') * 60 + of('second'));
+  if (left > 10 * 60) return;
+  console.log(`(the kitchen's day ends in ${left} s: waiting for the next one, so that this script sees a single day)`);
+  await sleep((left + 5) * 1000);
+}
+await clearOfMidnight();

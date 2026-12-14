@@ -130,9 +130,19 @@ export async function registerFuture({ data, farm, on, until = '' }, author) {
 
 /** Called off before its day. A client registered ahead stays, on pause. */
 export async function cancelSet(set, author) {
-  await saved(updateDoc(doc(db, 'scheduled', set.id), {
-    state: 'cancelled', cancelledAt: serverTimestamp(), cancelledByName: author?.name || '',
-  }));
+  // Only while it is still waiting. The sheet this is pressed on was opened
+  // when it was; carried out since by another computer, "cancelling" it only
+  // changed its label — the change stayed on the person, and with the set no
+  // longer waiting to be put back, stayed for good.
+  const ref = doc(db, 'scheduled', set.id);
+  await runTransaction(db, async (tx) => {
+    const now = await tx.get(ref);
+    if (!now.exists()) throw new Error(t('Ese cambio ya no existe.'));
+    if (now.data().state !== 'pending') {
+      throw new Error(t('Ese cambio ya no está esperando: ya se hizo, o alguien lo canceló. Cierra esta ventana y revísalo en la lista.'));
+    }
+    tx.update(ref, { state: 'cancelled', cancelledAt: serverTimestamp(), cancelledByName: author?.name || '' });
+  });
   if (set.on) {
     logMovement({
       kind: 'programado', text: inSpanish(() => `Canceló lo programado: ${setWords(set)}`),
@@ -156,9 +166,20 @@ export const closeSet = (set, author) => saved(updateDoc(doc(db, 'scheduled', se
  * «Intentar otra vez» did nothing here for the five minutes that follow a
  * failure, which is exactly when it is pressed.
  */
-export const retrySet = (set) => {
+export const retrySet = async (set) => {
+  // Only one that is still marked as failed. Pressed from a sheet left open
+  // after somebody else had already tried it again — and it had worked — this
+  // put it back to waiting, and the debt or the payment was made twice.
+  const ref = doc(db, 'scheduled', set.id);
+  await runTransaction(db, async (tx) => {
+    const now = await tx.get(ref);
+    if (!now.exists()) throw new Error(t('Ese cambio ya no existe.'));
+    if (now.data().state !== 'failed') {
+      throw new Error(t('Ese cambio ya no está esperando: ya se hizo, o alguien lo canceló. Cierra esta ventana y revísalo en la lista.'));
+    }
+    tx.update(ref, { state: 'pending', error: '' });
+  });
   tried.delete(`apply:${set.id}`);
-  return saved(updateDoc(doc(db, 'scheduled', set.id), { state: 'pending', error: '' }));
 };
 
 /** Ends a change that has an "until" now instead of on its day. */
@@ -357,16 +378,22 @@ export async function runSchedule(ctx) {
   running = true;
   try {
     const { sets, day } = ctx;
+    // What ended yesterday goes back before what starts today is put on.
+    // The other way round, "2 comidas del 14 al 20" followed by "3 comidas
+    // del 21 al 27" went wrong on the 21st: the second was applied over the
+    // first and wrote down "before: 2"; the first then found a 3 it had not
+    // left, took it for somebody's hand and did not go back; and on the 28th
+    // the second went back — to 2. For good, cooked and billed at 2.
+    for (const set of dueBack(sets, day)) {
+      if (!fresh(`back:${set.id}`)) continue;
+      try { await revertOnClient(set, ctx); } catch { /* offline or refused: tried again in a few minutes */ }
+    }
     for (const set of dueNow(sets, day)) {
       if (!fresh(`apply:${set.id}`)) continue;
       try {
         if (isClientChange(set.kind)) await applyToClient(set, ctx);
         else await applyOperation(set, ctx);
-      } catch { /* offline or refused: tried again in a few minutes */ }
-    }
-    for (const set of dueBack(sets, day)) {
-      if (!fresh(`back:${set.id}`)) continue;
-      try { await revertOnClient(set, ctx); } catch { /* as above */ }
+      } catch { /* as above */ }
     }
   } finally {
     running = false;

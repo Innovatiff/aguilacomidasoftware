@@ -49,7 +49,7 @@ export function columnChart(rows, {
   tick = (row) => weekdayName(row.day).slice(0, 3),
   label = (row) => formatDayLong(row.day, { year: false }),
   // Fourteen columns ending today begin thirteen days ago, not fourteen.
-  axis = [t('Hace {count} días', { count: Math.max(1, rows.length - 1) }), t('Hoy')],
+  axis = [rows.length <= 2 ? t('Ayer') : t('Hace {count} días', { count: rows.length - 1 }), t('Hoy')],
 } = {}) {
   const top = Math.max(...rows.map((r) => r.amount), 1);
   const best = rows.reduce((a, b) => (b.amount > a.amount ? b : a), rows[0]);

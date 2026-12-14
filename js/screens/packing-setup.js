@@ -38,7 +38,7 @@ import {
   watchPacking, savePacking, setAutoPrint, watchPackers, savePacker, removePacker,
 } from '../data/packing.js';
 import {
-  lineOfPlace, lineOf, allPlaces, orderedPlaces, placementProblems, duplicatePins, readPlaceKey,
+  lineOfPlace, lineOf, allPlaces, orderedPlaces, placementProblems, duplicatePins, readPlaceKey, keepAdopted,
   ABILITIES, abilitiesOf, abilitiesInWords,
 } from '../lib/packing.js';
 import { lifetime } from '../ui/shell.js';
@@ -416,15 +416,26 @@ export function renderPackingSetup() {
       return !other || other.id === line.id;
     });
 
-    const next = setup.lines.map((row) => {
-      if (row.id === line.id) return { ...row, farmIds: [], placeIds: mine };
+    // This libreta's own keys of houses that no longer exist stay with it, for
+    // the same reason the other's do (below): such a key can be the only thing
+    // that ties a farm to this libreta, and so the only reason the farm's
+    // newer house is packed at all. The sheet cannot show a house that is
+    // gone, so it cannot have been unmarked either.
+    const gone = (lineOf(setup.lines, line.id)?.placeIds || [])
+      .filter((key) => !every.some((entry) => entry.key === key));
+
+    const next = keepAdopted(setup.lines, setup.lines.map((row) => {
+      if (row.id === line.id) return { ...row, farmIds: [], placeIds: [...mine, ...gone.filter((key) => !mine.includes(key))] };
       // The other libreta keeps exactly what it had — as it is stored, not
       // written out again. Nothing on this sheet can take from it — that is
       // the whole point of the lock — and writing it out again dropped the
       // keys of houses that no longer exist, which a farm's newer houses may
       // be relying on to be packed there (see `adoptingLine`).
       return row;
-    });
+    // …and what it was packing with the rest of a farm, it still packs: taking
+    // one new house of that farm for this libreta must not leave the farm's
+    // other new houses in none (`keepAdopted`).
+    }), line.id, store.farms, store.clients);
 
     try {
       await savePacking(next, author());

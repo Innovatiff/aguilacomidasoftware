@@ -18,7 +18,7 @@ import {
 } from '@firebase/rules-unit-testing';
 import {
   doc, getDoc, setDoc, updateDoc, deleteDoc, collection, collectionGroup, query, where, getDocs,
-  deleteField, writeBatch, runTransaction, arrayUnion, orderBy, limit,
+  deleteField, runTransaction, arrayUnion,
 } from 'firebase/firestore';
 
 const results = [];
@@ -825,6 +825,26 @@ await check('a delivery phone cannot read a caja\'s key', getDoc(doc(phone2, 'ca
 await check('a delivery phone cannot read a shift', getDoc(doc(phone2, 'cajaShifts/s0')), false);
 await check('a delivery phone still cannot read a client', getDoc(doc(phone2, 'clients/cA')), false);
 await check('a caja cannot do a delivery phone\'s work', updateDoc(doc(caja, 'deliveryDays/2026-12-08_l1'), { done: {} }), false);
+
+// The days ahead: what each libreta carries on the days that follow, kept with
+// the days under a name no day can have (`ahead_{lineId}`). The kitchen's
+// computers write it; a phone looks and changes nothing of what it says.
+// (`phone2`: the first phone of this file has been taken off the list by now.)
+const AHEAD = {
+  kind: 'ahead', lineId: 'l1', lineName: 'Libreta 1', from: '2026-12-08', at: 1, by: 'Ana',
+  days: { '2026-12-09': { stops: 3, people: 4, plates: 5, bags: 3 }, '2026-12-13': { stops: 0, people: 0, plates: 0, bags: 0 } },
+};
+await check('the kitchen writes what a libreta carries on the days ahead', setDoc(doc(admin, 'deliveryDays/ahead_l1'), AHEAD), true);
+await check('and writes it again when the week changes',
+  setDoc(doc(admin, 'deliveryDays/ahead_l1'), { ...AHEAD, from: '2026-12-09', days: { '2026-12-10': { stops: 2, people: 2, plates: 2, bags: 2 } } }), true);
+await check('a phone reads the days ahead', getDoc(doc(phone2, 'deliveryDays/ahead_l1')), true);
+await check('a phone cannot change what the days ahead say',
+  setDoc(doc(phone2, 'deliveryDays/ahead_l1'), { days: { '2026-12-10': { stops: 9, people: 9, plates: 9, bags: 9 } } }, { merge: true }), false);
+await check('nor move the day they were worked out on', updateDoc(doc(phone2, 'deliveryDays/ahead_l1'), { from: '2026-12-01' }), false);
+await check('nor write them for a libreta that has none yet', setDoc(doc(phone2, 'deliveryDays/ahead_l2'), { ...AHEAD, lineId: 'l2' }), false);
+await check('a client cannot read the days ahead', getDoc(doc(rafa, 'deliveryDays/ahead_l1')), false);
+await check('a caja cannot read the days ahead', getDoc(doc(caja, 'deliveryDays/ahead_l1')), false);
+await check('an account on no list cannot read the days ahead', getDoc(doc(outsider, 'deliveryDays/ahead_l1')), false);
 await check('an account on no list cannot read a caja\'s key', getDoc(doc(outsider, 'cajaKeys/k1')), false);
 await check('an account on no list cannot make itself a caja',
   setDoc(doc(outsider, `cajaAccounts/${OUTSIDER}`), { email: OUTSIDER, cajaId: 'k1' }), false);

@@ -28,7 +28,7 @@ import {
   live, subscribe, isReady, lineById, stopsOf, kitchenPoint, watchLine,
 } from '../state.js';
 import { me } from '../session.js';
-import { rideOf, keepRide, dropRide } from '../local.js';
+import { rideOf, openRide, keepRide, dropRide } from '../local.js';
 import { sendUp } from '../sync.js';
 import { shareText, runAsText } from '../share.js';
 import { writePoint, addOtherStop, stopTitle } from '../actions.js';
@@ -47,9 +47,10 @@ const SAME_SPOT = 15;
 export function viewBuild({ lineId }) {
   watchLine(lineId);
   let term = '';
-  let ride = rideOf(lineId);
-  // Yesterday's ride, or one already closed: today's starts clean.
-  if (ride && (ride.day !== live.day || ride.finishedAt)) ride = null;
+  // Yesterday's ride, or one already closed: today's starts clean — and what
+  // is left of the old one is thrown away, so nothing goes on announcing it.
+  let ride = openRide(lineId, live.day);
+  if (!ride && rideOf(lineId)) dropRide(lineId);
 
   const line = () => lineById(lineId) || { id: lineId, name: '' };
 
@@ -178,9 +179,12 @@ export function viewBuild({ lineId }) {
       title: t('Terminar el recorrido'),
       build: (close) => h('div.stack.stack-4',
         h('p.t-base.c-soft', { style: { lineHeight: '1.5' } },
-          t('Guardaste {n} de las {total} paradas de {line}. ¿El orden en que las recorriste es el orden de la ruta?', {
-            n: ridden.length, total: all.length, line: line().name,
-          })),
+          // A libreta of one stop: «la única parada», not «1 de las 1 paradas».
+          all.length === 1
+            ? t('Guardaste la única parada de {line}. ¿Ese es también el orden de la ruta?', { line: line().name })
+            : t('Guardaste {n} de las {total} paradas de {line}. ¿El orden en que las recorriste es el orden de la ruta?', {
+              n: ridden.length, total: all.length, line: line().name,
+            })),
         button(t('Sí: guardarlo como el orden de la ruta'), {
           variant: share >= 0.6 ? 'primary' : 'soft', block: true, icon: 'route', onClick: () => close('order'),
         }),
@@ -200,10 +204,15 @@ export function viewBuild({ lineId }) {
         data: {
           order: [...ridden, ...rest],
           recorded: { at: ride.finishedAt, by: me.name, runId: ride.id, order: ridden },
+          // The order as it was ridden is not "the best order applied": that
+          // note, and its kilometres, belonged to the order this replaces.
+          optimized: null,
         },
       });
     }
-    toastOk(t('Recorrido terminado: {n} paradas guardadas.', { n: ridden.length }));
+    toastOk(ridden.length === 1
+      ? t('Recorrido terminado: 1 parada guardada.')
+      : t('Recorrido terminado: {n} paradas guardadas.', { n: ridden.length }));
     replace(viewPlan, { lineId, justRode: asOrder === 'order' });
   }
 

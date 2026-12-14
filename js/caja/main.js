@@ -120,7 +120,39 @@ const SETUP_WAIT = 10 * 60 * 1000;
 function show(kind, view) {
   shown?.view.close();
   shown = view ? { kind, view } : null;
+  guard();
 }
+
+/**
+ * Whatever is under a cover is out of reach — for a finger, and for a keyboard.
+ *
+ * The keypad, the float's question and the closing of a shift are drawn *over*
+ * the counter, which stays where it was. Being over it stops a mouse. It did
+ * not stop the Tab key: with the caja locked, Tab walked through the buttons
+ * underneath and the space bar pressed them — «Cerrar turno», «Cobrar» — and
+ * the PIN was never asked for. So while the counter is not the screen in use,
+ * it is made inert: it cannot be focused, clicked or typed into by any means.
+ * A shift being closed has its own screens over it, and those stay in use.
+ *
+ * Asked again whenever the page gains something (see the observer below): the
+ * counter redraws itself at midnight, and the new one must be born covered.
+ */
+function guard() {
+  const open = phase === 'pos';
+  const cover = shown?.view?.el || null;
+  for (const el of document.body.children) {
+    if (el === cover) { el.inert = false; continue; }
+    const isFlow = el.classList?.contains('pos--flow');
+    if (el === host || (el.classList?.contains('pos') && !isFlow)) el.inert = !open;
+    else if (isFlow) el.inert = !(open || phase === 'closing');
+  }
+  // And nothing under it keeps the keyboard it had.
+  const held = document.activeElement;
+  if (!open && held && held !== document.body && held.closest?.('[inert]')) held.blur?.();
+  // The counter is told as well, and starts nothing while it is covered.
+  if (station.covered !== (posOn && !open)) setStation({ covered: posOn && !open });
+}
+new MutationObserver(() => guard()).observe(document.body, { childList: true });
 
 /* --- The door, and the manager ----------------------------------------------------- */
 
@@ -195,8 +227,22 @@ function showSetup(found) {
       rememberCaja({ email, cajaId: caja.id, cajaName: caja.name });
       setUnlocked(null);
       endSetup();
-      await forgetLocalData();
-      location.reload();
+      if (await forgetLocalData()) { location.reload(); return; }
+      // The browser would not let go of what it had kept: this computer has
+      // the office open in another window, and what that window saved is
+      // still on the disk a caja is about to use. Said, with the way to put
+      // it right — it used to start again as the caja with nothing said.
+      phase = 'wait';
+      show('wait', viewNotice({
+        title: t('Cierra las otras ventanas de El Águila'),
+        text: t('Esta computadora ya es {name}. Pero tiene El Águila abierto en otra ventana, y lo que esa ventana guardó de la oficina no se pudo borrar. Cierra todas las otras ventanas y pestañas de El Águila en esta computadora, y después toca «Listo».', { name: caja.name }),
+        action: {
+          label: t('Listo'),
+          icon: 'check',
+          // Tried once more; either way the page starts again as the caja.
+          onClick: async () => { await forgetLocalData(); location.reload(); },
+        },
+      }));
     },
     onCancel: () => showDoor(),
   });
@@ -378,11 +424,14 @@ function onShift(found) {
     return;
   }
   if (phase === 'locked' && !found) phase = 'pin';
+  // Asking for the float, and the shift was opened from another window.
+  if (phase === 'float' && found) { enterPos(); return; }
 
   // A window that was open and unlocked a moment ago — reloaded by an update,
   // or by somebody's F5 — goes back to the counter without asking again.
   if (phase === 'pin' && first && found && unlockedShift() === found.id && found.day === today()
     && key?.active !== false) {
+    backIfLeftLocked(found);
     enterPos();
     return;
   }
@@ -393,7 +442,27 @@ function onShift(found) {
   }
   // It was waiting to go back to the counter, and is not going to.
   if (phase === 'pin' && !shown) { showKeypad(); return; }
+  if (phase === 'pos') backIfLeftLocked(found);
   paintKeypad();
+}
+
+/**
+ * The counter is in use, and its shift still says it is locked: said again
+ * that it came back.
+ *
+ * The line that says so is written the moment the PIN is typed, and never
+ * waited for. A page reloaded in that same instant — before the browser had
+ * written it down — lost it: the shift went on saying «locked» over a caja
+ * that was taking payments, the office saw «Bloqueada», and the corte counted
+ * a break that never ended. Once for each lock, so a line that cannot be
+ * written is not tried for ever.
+ */
+let answeredLock = 0;
+function backIfLeftLocked(found) {
+  const since = Number(found?.lockedMs) || 0;
+  if (!since || since === answeredLock) return;
+  answeredLock = since;
+  unlockShift(found);
 }
 
 /** Keeps the station's takings on the shift that is open. */
@@ -490,6 +559,9 @@ function startShift() {
 }
 
 function begin(float) {
+  // Opened meanwhile from another window of this same caja: that one is the
+  // shift. A second one, open and empty, would want a corte of its own.
+  if (shift) { enterPos(); return; }
   const opened = openShift({ id: me.cajaId, name: me.cajaName }, float);
   shift = opened;
   setStation({ shift: opened });
@@ -503,6 +575,7 @@ function begin(float) {
 function enterPos() {
   show(null);
   phase = 'pos';
+  guard();
   keypadNote = null;
   lastActive = Date.now();
   setUnlocked(shift?.id || '');
@@ -557,6 +630,9 @@ function lock() {
 /** «Cerrar turno» — from the counter, or for a shift left open another day. */
 function closeNow({ stale = false } = {}) {
   if (!shift || !me || phase === 'closing') return;
+  // From the counter in use — or, for a shift left open another day, from the
+  // PIN just typed. Never from under a cover.
+  if (!stale && phase !== 'pos') return;
   const from = phase;
   const first = shift;
   phase = 'closing';
@@ -568,6 +644,13 @@ function closeNow({ stale = false } = {}) {
     loaded: () => takingsLoaded,
     business: () => business,
     stale,
+    // Written: from here on it is the last corte of this computer, and the
+    // window is not one to come back into without the PIN — whether or not
+    // anybody stays to press «Listo».
+    onWritten: (closed) => {
+      rememberClosed(closed.id);
+      setUnlocked(null);
+    },
     onClosed: (closed) => {
       rememberClosed(closed.id);
       setUnlocked(null);
@@ -588,6 +671,7 @@ function closeNow({ stale = false } = {}) {
       if (from === 'pos' && shift) {
         phase = 'pos';
         lastActive = Date.now();
+        guard();
         return;
       }
       phase = 'pin';
@@ -660,9 +744,19 @@ setInterval(() => {
   // Still open and unlocked: said again, so a reload in the next moments
   // comes back here and one much later does not.
   if (phase === 'pos' && shift) setUnlocked(shift.id);
-  // Left alone for as long as the office said: it locks itself.
+  // Left alone for as long as the office said: it locks itself. Also with
+  // «Cerrar turno» half done, or the float's question on the screen — both
+  // used to stay there for hours, one press away from the counter.
   const minutes = station.caja?.autoLock || 0;
-  if (phase === 'pos' && minutes > 0 && Date.now() - lastActive > minutes * 60 * 1000) lock();
+  if (minutes > 0 && Date.now() - lastActive > minutes * 60 * 1000) {
+    // Walking out of the closing puts the counter back (or, for a shift of
+    // another day, the keypad): then it locks like any other.
+    if (phase === 'closing') closeFlows();
+    if (phase === 'pos') lock();
+    else if (phase === 'float') { phase = 'pin'; showKeypad(); }
+  }
+  // Nothing under a cover is in reach, whatever has been drawn since.
+  guard();
   // Still a caja? Asked while somebody can see the answer.
   if (document.visibilityState === 'visible') recheck(CHECK_EVERY);
 }, 15 * 1000);

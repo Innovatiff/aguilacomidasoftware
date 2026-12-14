@@ -179,7 +179,8 @@ const shortcut = (label, ico, path, main = false) =>
 /** "3 de 8 activos" — a count nobody can read without its denominator. */
 function share(part, whole) {
   if (!whole) return t('Sin clientes activos');
-  return t('{percent}% de {total} activos', { percent: Math.round((part / whole) * 100), total: number(whole) });
+  const percent = Math.round((part / whole) * 100);
+  return whole === 1 ? t('{percent}% de 1 activo', { percent }) : t('{percent}% de {total} activos', { percent, total: number(whole) });
 }
 
 /** Where today sits against the fortnight behind it. */

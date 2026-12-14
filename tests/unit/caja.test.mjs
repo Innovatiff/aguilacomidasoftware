@@ -135,6 +135,35 @@ test('a cancelled payment is told, not counted — neither its money nor its cli
   assert.deepEqual(report.rows.map((row) => [row.id, row.cancelled]), [['1', false], ['2', true]]);
 });
 
+test('a payment kept whole and later spread onto its fortnights is one payment, not a payment and a cancelled one', () => {
+  const shift = { openedMs: at(8), closedMs: at(16), float: 100, counted: 315 };
+  const held = receipt('1', 140, { held: true });
+  const other = receipt('2', 75);
+  const closing = shiftReport(shift, [held, other]);
+  assert.deepEqual([closing.collected, closing.payments, closing.clients, closing.held, closing.cancelled], [215, 2, 2, 1, 0]);
+
+  // The next morning the office spreads it: the books cancel it and take the same money again, on the same shift.
+  const again = { id: '3', amount: 140, method: 'cash', clientId: 'c-1', clientName: 'Cliente 1', at: new Date(at(33)), note: 'Repartido del recibo R-1.' };
+  for (const undo of [
+    // As `spreadHeld` marks it now…
+    { id: 'void_1', amount: -140, reversalOf: '1', clientId: 'c-1', method: 'cash', at: new Date(at(33)), respread: true },
+    // …and as the ones written before the mark existed say it, in their note.
+    { id: 'void_1', amount: -140, reversalOf: '1', clientId: 'c-1', method: 'cash', at: new Date(at(33)),
+      note: 'Se repartió en sus quincenas: el recibo R-1 se volvió a registrar.' },
+  ]) {
+    const report = shiftReport(shift, [held, other, undo, again]);
+    assert.deepEqual([report.collected, report.cash, report.payments, report.clients, report.held], [215, 215, 2, 2, 0]);
+    assert.deepEqual([report.cancelled, report.cancelledAmount], [0, 0], 'no money went back to anybody');
+    assert.deepEqual(report.rows.map((row) => [row.id, row.cancelled]), [['2', false], ['3', false]], 'and the person is listed once');
+    assert.deepEqual([report.expected, report.difference], [315, 0]);
+  }
+
+  // A cancellation that is a cancellation is still told.
+  const real = { id: 'void_1', amount: -140, reversalOf: '1', clientId: 'c-1', method: 'cash', at: new Date(at(33)), note: 'Cancelación del recibo R-1.' };
+  const report = shiftReport(shift, [held, other, real]);
+  assert.deepEqual([report.collected, report.payments, report.cancelled, report.cancelledAmount], [75, 1, 1, 140]);
+});
+
 test('with no float and nothing counted, the drawer is what came in cash', () => {
   const report = shiftReport({ openedMs: at(8) }, [receipt('1', 100), receipt('2', 50, { method: 'transfer' })], { now: at(9) });
   assert.equal(report.float, null);

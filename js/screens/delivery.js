@@ -40,16 +40,16 @@ import { store, subscribe, isReady } from '../data/store.js';
 import { watchPacking, watchPackers, savePacker } from '../data/packing.js';
 import {
   watchPhones, activatePhone, ensurePhoneAccount, removePhone, renamePhone,
-  watchRoute, watchBase, watchDay, saveRoute, clearPoint, setPackerDelivery, courierOf,
+  watchRoute, watchBase, watchDay, watchAhead, saveRoute, clearPoint, setPackerDelivery, courierOf,
   watchPlaceNotes, savePlaceNote,
 } from '../data/delivery.js';
 import {
-  routeStops, pointCount, pinUrl, isPoint, dayView, carrying, sumLoad, straight, NOTE_MAX,
+  routeStops, pointCount, pinUrl, isPoint, dayView, aheadView, carrying, sumLoad, straight, NOTE_MAX,
 } from '../lib/route.js';
 import { lineOf, ABILITIES, duplicatePins } from '../lib/packing.js';
 import { phoneLogin, showPhoneCode } from '../lib/pin.js';
 import { qrMatrix } from '../lib/qr.js';
-import { routePlan, kmWords, driveWords } from '../ui/route-plan.js';
+import { routePlan, kmWords, driveWords, nextDeliveryWords } from '../ui/route-plan.js';
 import {
   watchMapKey, saveMapKey, removeMapKey, saveMapTurning, checkMapKey, daysLeft, forgetRoads,
 } from '../data/maps.js';
@@ -135,6 +135,8 @@ function loadWords(load) {
 function liveDelivery(paint) {
   const state = {
     setup: null, base: null, routes: {}, days: {}, day: store.day || today(),
+    // What each libreta carries on the days that follow, as the phones are told it.
+    ahead: {},
     // The drivers' quick notes by stop — and whether the database answered for
     // them at all: its rules can be a version behind the app.
     notes: {}, notesRefused: false,
@@ -155,6 +157,8 @@ function liveDelivery(paint) {
       perLine.set(line.id, [
         watchRoute(line.id, (route) => { state.routes[line.id] = route; paint(); }, onError),
         watchDay(state.day, line.id, (found) => { state.days[line.id] = found; paint(); }, onError),
+        // Nothing to report if it cannot be read: today is then all the card says.
+        watchAhead(line.id, (found) => { state.ahead[line.id] = found; paint(); }, () => {}),
       ]);
     }
   }
@@ -589,10 +593,16 @@ export function renderDelivery() {
     const load = sumLoad(mine);
     const { day } = view;
     const who = day?.courier?.name || '';
+    // A day nothing goes out — a Sunday, in a kitchen that serves Monday to
+    // Saturday: said in words, with what goes out next. "0 paradas · 0 bolsas"
+    // reads as a count that went wrong.
+    const off = view.counted && !mine.length;
+    const next = off ? aheadView(live.ahead[line.id] || null, live.day).next : null;
 
     const state = day?.finishedAt
       ? badge(t('Entregada'), 'ok', 'check')
-      : (day?.startedAt ? badge(t('En camino'), 'brand', 'truck') : badge(t('Sin salir'), 'muted'));
+      : (day?.startedAt ? badge(t('En camino'), 'brand', 'truck')
+        : badge(off ? t('Sin entregas hoy') : t('Sin salir'), 'muted'));
     const when = day?.finishedAt
       ? t('{from} – {to}', { from: formatTime(day.startedAt || day.finishedAt), to: formatTime(day.finishedAt) })
       : (day?.startedAt ? t('Salió a las {time}', { time: formatTime(day.startedAt) }) : '');
@@ -602,10 +612,19 @@ export function renderDelivery() {
         h('div.rmenu__t', line.name),
         state),
       view.counted
-        ? h('div.t-sm.c-soft', [
-            mine.length === 1 ? t('1 parada') : t('{n} paradas', { n: mine.length }),
-            loadWords(load),
-          ].join(' · '))
+        ? (off
+          ? h('div.stack.stack-1',
+              h('div.t-sm.c-soft', t('Hoy no hay entregas en esta libreta.')),
+              next
+                ? h('div.t-sm', h('strong', nextDeliveryWords(next.day, live.day)), h('span.c-soft', ` · ${[
+                    next.stops === 1 ? t('1 parada') : t('{n} paradas', { n: next.stops }),
+                    loadWords(next),
+                  ].join(' · ')}`))
+                : null)
+          : h('div.t-sm.c-soft', [
+              mine.length === 1 ? t('1 parada') : t('{n} paradas', { n: mine.length }),
+              loadWords(load),
+            ].join(' · ')))
         // This panel is open, so the count is seconds away (js/data/delivery-load.js).
         : h('div.t-sm.c-soft', t('Contando lo que lleva hoy…')),
       day?.startedAt && mine.length
@@ -701,7 +720,9 @@ export function renderDelivery() {
             : badge(t('Completa'), 'ok', 'check'))
           : null),
       h('div.t-sm.c-soft', points.total
-        ? t('{with} de {total} paradas con ubicación guardada', { with: points.withPoint, total: points.total })
+        ? (points.total === 1
+          ? (points.withPoint ? t('1 parada, con ubicación guardada') : t('1 parada, todavía sin ubicación guardada'))
+          : t('{with} de {total} paradas con ubicación guardada', { with: points.withPoint, total: points.total }))
         : t('Esta libreta todavía no tiene ubicaciones.')),
       facts.length ? h('div.t-sm.c-soft', facts.join(' · ')) : null,
       button(t('Ver y ordenar la ruta'), {

@@ -39,14 +39,16 @@ import { t } from '../lib/i18n.js';
  * @param {Function} params.loaded    () => whether those receipts have arrived
  * @param {Function} params.business  () => the header of the store's slips
  * @param {boolean} [params.stale]    a shift left open on another day
+ * @param {Function} [params.onWritten]  (closed) — the moment the shift is closed in the database
  * @param {Function} params.onClosed  (closed, report) — once the last screen is left
  * @param {Function} params.onCancel  walked out without closing
  */
 export function runClose({
-  caja, shift, takings, loaded, business, stale = false, onClosed, onCancel,
+  caja, shift, takings, loaded, business, stale = false, onWritten, onClosed, onCancel,
 }) {
   const report = () => shiftReport(shift(), takings());
   let outcome = null;
+  let waiting = null;
 
   return runFlow({
     title: t('Cerrar turno'),
@@ -62,11 +64,25 @@ export function runClose({
           hint: `${shiftWhen(now)} · ${lasted(now.lastsMs)}`,
           ready: () => loaded(),
           next: caja.askCount ? t('Contar el efectivo') : t('Siguiente'),
-          build: () => h('div',
-            stale ? posNote(t('Hay que cerrarlo, con su reporte, antes de empezar el de hoy.'), 'warn') : null,
-            loaded()
-              ? posSummary(shiftFigures(now, { drawer: !caja.askCount }))
-              : posNote(t('Leyendo los pagos del turno…'), 'info')),
+          build: (st, api) => {
+            // Opened before the shift's payments arrived — a slow line, or
+            // the PIN typed the instant the page came up: the slide is drawn
+            // again when they do. It used to stay on «Leyendo…» with nothing
+            // to press but Cancelar.
+            clearInterval(waiting);
+            if (!loaded()) {
+              waiting = setInterval(() => {
+                if (!loaded()) return;
+                clearInterval(waiting);
+                api.refresh();
+              }, 400);
+            }
+            return h('div',
+              stale ? posNote(t('Hay que cerrarlo, con su reporte, antes de empezar el de hoy.'), 'warn') : null,
+              loaded()
+                ? posSummary(shiftFigures(now, { drawer: !caja.askCount }))
+                : posNote(t('Leyendo los pagos del turno…'), 'info'));
+          },
         },
         caja.askCount ? {
           id: 'count',
@@ -107,6 +123,7 @@ export function runClose({
       const closed = await closeShift(shift(), receipts, caja.askCount ? st.counted : null);
       const final = shiftReport(closed, receipts);
       outcome = { closed, report: final };
+      try { onWritten?.(closed); } catch { /* the closing itself is done */ }
       // Not waited for: a print dialog left open must not hold the closing.
       printShift(closed, final, { business: business() }).catch(() => {});
       return outcome;
@@ -128,6 +145,9 @@ export function runClose({
         : null,
       next: t('Listo'),
     }),
-    onExit: (finished) => (finished && outcome ? onClosed(outcome.closed, outcome.report) : onCancel()),
+    onExit: (finished) => {
+      clearInterval(waiting);
+      return finished && outcome ? onClosed(outcome.closed, outcome.report) : onCancel();
+    },
   });
 }

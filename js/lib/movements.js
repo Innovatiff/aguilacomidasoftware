@@ -210,7 +210,8 @@ export function movementsFrom({
       ? ` · ${t('anotado el {day}', { day: formatDay(dayOfMs(ms)) })}` : '';
     const text = amount < 0 || receipt.reversalOf
       ? t('Canceló un pago: {amount}', { amount: money(Math.abs(amount)) })
-        + `${receipt.reversalOf ? ` (${receipt.reversalOf})` : ''}`
+        // The number the client has in hand, not the database's name for it.
+        + `${receipt.reversalOfFolio ? ` (${receipt.reversalOfFolio})` : ''}`
       : t('Pago de {amount} · {method}', { amount: money(amount), method: method(receipt.method) })
         + `${receipt.folio ? ` · ${receipt.folio}` : ''}${receipt.held ? ` · ${t('por revisar')}` : ''}${late}`;
     out.push({
@@ -242,7 +243,7 @@ export function movementsFrom({
         text: t('Alta: {place}', {
           place: [client.farmName, client.locationName].filter(Boolean).join(' · ') || t('sin farma'),
         })
-          + ` · ${client.mealsPerDay || 1} ${t(Number(client.mealsPerDay) === 1 ? 'comida' : 'comidas')}`
+          + ` · ${client.mealsPerDay || 1} ${t((Number(client.mealsPerDay) || 1) === 1 ? 'comida' : 'comidas')}`
           + `${client.startsOn && client.startsOn > dayOfMs(made)
             ? ` · ${t('empieza el {day}', { day: formatDay(client.startsOn) })}` : ''}`,
         by: client.createdByName || '',

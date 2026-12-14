@@ -9,7 +9,8 @@
  *   which locations each libreta has (`config/packing`);
  *   where the vans leave from (`routes/base`);
  *   the kitchen's key with the map provider, when it has one (`routes/maps`);
- *   and, for the libreta in hand, its route and today's delivery.
+ *   and, for the libreta in hand, its route, today's delivery, and the totals
+ *   of the days that follow — so a day nothing goes out can say what comes next.
  *
  * No clients, no bills, no messages: a delivery phone is not allowed to read
  * them (firestore.rules), and this file does not ask.
@@ -18,10 +19,10 @@
 import { watchFarms } from '../data/farms.js';
 import { watchPacking } from '../data/packing.js';
 import {
-  watchRoute, watchBase, watchDay, watchPlaceNotes, watchRoadLegs,
+  watchRoute, watchBase, watchDay, watchAhead, watchPlaceNotes, watchRoadLegs,
 } from '../data/delivery.js';
 import {
-  routeStops, isPoint, dayView, carrying, sumLoad,
+  routeStops, isPoint, dayView, aheadView, carrying, sumLoad,
 } from '../lib/route.js';
 import { watchMapKey } from '../data/maps.js';
 import { lineOf } from '../lib/packing.js';
@@ -35,6 +36,7 @@ export const live = {
   base: null,             // { kitchen }
   routes: {},             // lineId → routes/{lineId} | null
   days: {},               // lineId → deliveryDays/{day}_{lineId} | null
+  ahead: {},              // lineId → deliveryDays/ahead_{lineId} | null: the totals of the days that follow
   placeNotes: {},         // stop key → { text, at, by }: what the drivers wrote about it
   roadLegs: {},           // 'from>to' → { line, m, s }: the road between two places, as driven
   maps: { key: '', expires: '', credit: '', classic: false },   // the kitchen's key with the map provider, if it has one — and the office's switch for the map
@@ -129,6 +131,11 @@ export function watchLine(lineId) {
     watchDay(live.day, lineId, (day) => {
       live.days = { ...live.days, [lineId]: day }; clearError('day'); emit();
     }, fail('day')),
+    // The days ahead. Not being told about them is nothing to report: the
+    // home then says about today what it always said.
+    watchAhead(lineId, (ahead) => {
+      live.ahead = { ...live.ahead, [lineId]: ahead }; emit();
+    }, () => {}),
   ]);
 }
 
@@ -144,7 +151,7 @@ export function stopLive() {
   clearInterval(clock);
   clock = null;
   Object.assign(live, {
-    farms: [], packing: null, base: null, routes: {}, days: {}, placeNotes: {}, roadLegs: {},
+    farms: [], packing: null, base: null, routes: {}, days: {}, ahead: {}, placeNotes: {}, roadLegs: {},
     maps: { key: '', expires: '', credit: '', classic: false },
     loaded: { farms: false, packing: false }, errors: {},
   });
@@ -186,6 +193,26 @@ export function dayStops(lineId) {
   const view = dayView({ stops: stopsOf(lineId), day: live.days[lineId] || null, farms: live.farms });
   // And what the drivers have written about each door.
   return { ...view, stops: view.stops.map((stop) => ({ ...stop, note: live.placeNotes[stop.key] || null })) };
+}
+
+/**
+ * A libreta's day off, and what comes after it.
+ *
+ * `rest` is a day nothing goes out: the kitchen counted and no stop carries
+ * anything — or it has not counted at all (a Sunday on which no computer of
+ * the kitchen was opened) and the week it published ahead says the same.
+ * `next` is the first day after today with something to carry, with its
+ * totals; `null` when the kitchen has not said.
+ *
+ * @returns {{ rest: boolean, next: {day, stops, people, plates, bags}|null }}
+ */
+export function dayOff(lineId) {
+  const today = dayStops(lineId);
+  const ahead = aheadView(live.ahead[lineId] || null, live.day);
+  const rest = today.counted
+    ? carrying(today.stops).length === 0
+    : !!ahead.today && ahead.today.stops === 0;
+  return { rest, next: ahead.next };
 }
 
 /** Whether the database refused the drivers' notes — its rules are a version behind. */

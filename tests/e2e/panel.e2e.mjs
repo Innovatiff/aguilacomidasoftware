@@ -250,7 +250,8 @@ await seed({
   },
 });
 check('the card follows the van: on its way, two of four',
-  await until(async () => /Libreta 1 \| En camino \|.*2 de 4 entregadas · Juan Reparte · Salió a las/i.test(await panel.text())), await panel.text());
+  // «a las 9:40», and «a la 1:08»: the hour the script is run at must not matter.
+  await until(async () => /Libreta 1 \| En camino \|.*2 de 4 entregadas · Juan Reparte · Salió a las? \d/i.test(await panel.text())), await panel.text());
 await shot(panel, 'p07-today-1366');
 await panel.page.locator('.card', { hasText: 'En camino' }).getByRole('button', { name: 'Ver las paradas de hoy' }).click();
 const sheetText = await until(async () => { const words = (await panel.sheet().innerText()).replace(/\s*\n\s*/g, ' | '); return words.includes('Pendiente') ? words : ''; });
@@ -293,6 +294,27 @@ for (const [name, viewport] of [['1024', { width: 1024, height: 768 }], ['1366-s
   same(`at ${name} nothing spills sideways, and all nine places are reachable`, fits, { wide: true, clear: true, inside: true });
   await shot(panel, `p09-entregas-${name}`);
 }
+
+/* ================================================================================== */
+section('A second window');
+
+// Who is signed in is not moved about when a page opens. It used to be — copied to another place of the
+// browser, erased, copied back — and a window that was already open took the moment it was erased for
+// somebody signing out: it went back to its first screen (a caja to its door, with a payment half taken)
+// and came in again a second later.
+await panel.page.evaluate(async () => {
+  const { auth, onAuthStateChanged } = await import('./js/firebase.js');
+  window.seenSignIns = [];
+  onAuthStateChanged(auth, (user) => window.seenSignIns.push(user ? 'in' : 'out'));
+});
+const second = await panel.context.newPage();
+await second.goto(`${site.origin}/`);
+check('the panel opens in a second window, already signed in',
+  await until(async () => (await second.locator('#app').innerText().catch(() => '')).includes('Inicio'), { ms: 15000 }));
+await sleep(2000);
+same('and the first window never saw anybody sign out', await panel.page.evaluate(() => window.seenSignIns), ['in']);
+same('it is where it was', await panel.page.evaluate(() => location.hash), '#/entregas');
+await second.close();
 await panel.close();
 
 /* ================================================================================== */

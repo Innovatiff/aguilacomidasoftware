@@ -32,6 +32,7 @@ const TRIES = 5;
 export function viewPin({ onIn } = {}) {
   let typed = '';
   let checking = false;
+  let owed = null;           // a check asked for while another was on its way: { final }
   let problem = '';
   let shake = false;
   let pause = null;
@@ -56,7 +57,13 @@ export function viewPin({ onIn } = {}) {
   }
 
   async function check(final) {
-    if (checking || typed.length < SHORTEST || lockedFor()) return;
+    if (typed.length < SHORTEST || lockedFor()) return;
+    // One at a time — and one asked for meanwhile is not forgotten. With a
+    // weak signal the fifth digit of a PIN arrived while the first four were
+    // still being looked up; that check was dropped, the answer about four
+    // digits was thrown away as stale, and five lit dots sat there doing
+    // nothing until the tick was pressed again.
+    if (checking) { owed = { final: !!final || !!owed?.final }; return; }
     const asked = typed;
     checking = true;
     try {
@@ -80,6 +87,9 @@ export function viewPin({ onIn } = {}) {
       draw();
     } finally {
       checking = false;
+      const next = owed;
+      owed = null;
+      if (next && alive && typed.length >= SHORTEST && !lockedFor()) check(next.final);
     }
   }
 
@@ -121,7 +131,7 @@ export function viewPin({ onIn } = {}) {
       h('div.ent-pin__keys',
         // One height whether it says something or not: the keys do not move under the thumb.
         h('div.ent-pin__say', wait
-          ? alert(t('Demasiados intentos. Espera {n} segundos.', { n: wait }), 'warn')
+          ? alert(wait === 1 ? t('Demasiados intentos. Espera 1 segundo.') : t('Demasiados intentos. Espera {n} segundos.', { n: wait }), 'warn')
           : (problem ? alert(problem, 'bad') : null)),
         h('div.ent-pad',
           ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => key(digit, () => press(digit))),

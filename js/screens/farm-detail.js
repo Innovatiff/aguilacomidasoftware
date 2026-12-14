@@ -20,6 +20,7 @@ import {
   store, subscribe, farmById, clientsOfFarm, farmStats, billingFor,
 } from '../data/store.js';
 import { watchFarm, addLocation, renameLocation, removeLocation } from '../data/farms.js';
+import { isServing } from '../data/clients.js';
 import { clientStatusMeta } from '../lib/model.js';
 import { money, number, plural, phone as fmtPhone, telHref } from '../lib/format.js';
 import { DEFAULT_GRACE_DAYS } from '../lib/billing.js';
@@ -71,7 +72,7 @@ export function renderFarmDetail(context) {
     return h('div.page__inner.page__inner--flow.stack.stack-4',
       headCard(),
       statGrid([
-        stat({ label: t('Clientes'), value: number(stats.active), foot: stats.total !== stats.active ? t('{count} registrados', { count: stats.total }) : t('activos') }),
+        stat({ label: t('Clientes'), value: number(stats.active), foot: stats.total !== stats.active ? (stats.total === 1 ? t('1 registrado') : t('{count} registrados', { count: stats.total })) : t('activos') }),
         stat({
           label: t('Adeudo'), value: money(stats.balance, { round: true }),
           tone: stats.balance > 0 ? 'bad' : 'ok',
@@ -131,7 +132,8 @@ export function renderFarmDetail(context) {
               lead: h('span.item__ico', icon('pin')),
               title: place.name,
               meta: here.length
-                ? `${plural(here.length, 'cliente', 'clientes')} · ${t('{meals} comidas/día', { meals: number(here.reduce((sum, c) => sum + (Number(c.mealsPerDay) || 0), 0)) })}`
+                ? `${plural(here.length, 'cliente', 'clientes')} · ${plural(here.filter((c) => isServing(c, store.day))
+                  .reduce((sum, c) => sum + (Number(c.mealsPerDay) || 0), 0), 'comida/día', 'comidas/día')}`
                 : t('Sin clientes todavía'),
               onClick: () => locationMenu(place, here),
             });
@@ -264,7 +266,9 @@ export function renderFarmDetail(context) {
           onClick: async () => {
             close();
             if (here.length) {
-              toastBad(t('Primero mueve los {count} clientes que están aquí.', { count: here.length }));
+              toastBad(here.length === 1
+                ? t('Primero mueve al cliente que está aquí.')
+                : t('Primero mueve los {count} clientes que están aquí.', { count: here.length }));
               return;
             }
             if (!await confirm({

@@ -15,9 +15,11 @@
  * @param {HTMLElement} list    the element whose children are the rows
  * @param {object}      opts
  * @param {Function}    opts.onChange  (keys, movedKey) => void
- * @returns {Function} stops listening
+ * @param {Function}    [opts.onEnd]   () => void — a drag has ended, whether or not it changed anything
+ * @returns {Function} stops listening; a drag in progress is dropped back where it began, and not
+ *   reported. `.dragging()` says whether one is in progress.
  */
-export function sortable(list, { onChange }) {
+export function sortable(list, { onChange, onEnd }) {
   let drag = null;
 
   const rows = () => [...list.children].filter((el) => el.dataset.key != null);
@@ -140,6 +142,31 @@ export function sortable(list, { onChange }) {
     list.classList.remove('is-sorting');
     const after = keys();
     if (after.join('\n') !== before) onChange(after, row.dataset.key);
+    onEnd?.();
+  }
+
+  /**
+   * Lets go of a row without it counting: back where it was taken from, and
+   * nothing said to anybody. For when the list is taken away under a drag —
+   * the screen was drawn again because something else changed. That used to
+   * end the drag as if the finger had been lifted, and the order of that
+   * instant, with the row half way to where it was going, was saved as the
+   * new order.
+   */
+  function cancel() {
+    if (!drag) return;
+    cancelAnimationFrame(drag.frame);
+    const { row, before } = drag;
+    drag = null;
+    row.style.transform = '';
+    row.classList.remove('is-dragging');
+    list.classList.remove('is-sorting');
+    const byKey = new Map(rows().map((el) => [el.dataset.key, el]));
+    before.split('\n').forEach((key, i) => {
+      const was = byKey.get(key);
+      const here = rows()[i];
+      if (was && here && here !== was) here.before(was);
+    });
   }
 
   /** On the handle, the arrow keys move the row one place, Home and End to the ends. */
@@ -170,8 +197,8 @@ export function sortable(list, { onChange }) {
   list.addEventListener('lostpointercapture', end);
   list.addEventListener('keydown', press);
 
-  return () => {
-    if (drag) end();
+  const stop = () => {
+    cancel();
     list.removeEventListener('pointerdown', begin);
     list.removeEventListener('pointermove', track);
     list.removeEventListener('pointerup', end);
@@ -179,4 +206,7 @@ export function sortable(list, { onChange }) {
     list.removeEventListener('lostpointercapture', end);
     list.removeEventListener('keydown', press);
   };
+  /** Whether a row is in the air right now: whoever redraws the list can wait for it to land. */
+  stop.dragging = () => !!drag;
+  return stop;
 }

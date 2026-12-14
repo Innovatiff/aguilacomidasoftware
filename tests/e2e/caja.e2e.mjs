@@ -445,12 +445,48 @@ section('Locked for a break');
 
 await caja.page.locator('.pos--home .pos__exit--who').click();
 check('the keypad comes down over the counter', await until(() => says(caja, 'Bloqueada. Escribe el PIN para seguir'))
-  && await says(caja, 'Turno abierto desde las'), await words(caja));
+  && await says(caja, 'Turno abierto desde la'), await words(caja));
 same('nothing of the counter can be reached under it',
   await caja.page.evaluate(() => {
     const at = (x, y) => !!document.elementFromPoint(x, y)?.closest('.pos.caja');
     return [at(300, 250), at(700, 400), at(1100, 600), at(60, 30)];
   }), [true, true, true, true]);
+// …nor with the keyboard. Tab used to walk onto the buttons underneath, and the space bar pressed them:
+// «Cerrar turno», «Cobrar», with the keypad on the screen and the PIN never asked for.
+/** Whether everything of the counter is out of reach: its screen, and the page under it. */
+const underCover = (app) => app.page.evaluate(() => [...document.querySelectorAll('body > .pos:not(.caja), #app')].map((el) => el.inert));
+same('the counter under the keypad is inert: no key, no focus and no press reaches it', await underCover(caja), [true, true]);
+const tabbed = [];
+for (let i = 0; i < 14; i += 1) {
+  await caja.page.keyboard.press('Tab');
+  tabbed.push(await caja.page.evaluate(() => {
+    const at = document.activeElement;
+    if (at?.closest('.pos.caja--pin')) return 'keypad';
+    // The keypad is drawn again whenever its shift has news — the lock itself being acknowledged, for one —
+    // and the button that had the keyboard is replaced: for that instant nothing has it. The next Tab is
+    // the keypad's again. What must never have it is anything else.
+    return !at || at === document.body ? 'nothing' : 'elsewhere';
+  }));
+}
+same('Tab never takes the keyboard onto the counter: it is on a button of the keypad or, for an instant, on nothing',
+  tabbed.filter((one) => one === 'elsewhere'), []);
+check('and it goes round the keypad\'s own buttons', tabbed.filter((one) => one === 'keypad').length >= 7, JSON.stringify(tabbed));
+same('a button of the counter cannot take the keyboard',
+  await caja.page.evaluate(() => {
+    const under = document.querySelector('.pos--home .posinfo--end');
+    under?.focus();
+    return [!!under, document.activeElement === under];
+  }), [true, false]);
+// Pressed by a script, since nothing else can press them any more: the counter itself refuses.
+await caja.page.evaluate(() => {
+  document.querySelector('.pos--home .posinfo--end').click();
+  document.querySelector('.pos--home .postile').click();
+});
+await sleep(600);
+same('«Cerrar turno» and «Cobrar», pressed under the keypad, do nothing: no closing, no action, the shift as it was',
+  [await caja.page.locator('.pos--flow').count(), await caja.page.locator('.pos.caja--pin').count(), (await read(`cajaShifts/${S1}`)).status],
+  [0, 1, 'open']);
+await caja.page.keyboard.press('Escape');
 let now = await until(async () => { const found = await read(`cajaShifts/${S1}`); return found.lockedMs ? found : null; }, { ms: 8000 });
 check('the shift stays open, and says it is locked', now?.status === 'open' && now.log.some((one) => one.k === 'lock'));
 check('the office sees it locked', await until(async () => /Caja 1[^]*Bloqueada/.test(await panel.text()), { ms: 10000 }));
@@ -466,15 +502,49 @@ check('the right PIN brings the counter back, on the same shift',
   await until(() => says(caja, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(caja)
   && await until(async () => /\$190 \| Efectivo \$140 \| Otros \$50 \| 2 pagos/i.test(await words(caja)), { ms: 10000 }), (await words(caja)).slice(-220));
 same('and no second shift', Object.keys(await readAll('cajaShifts')).length, 1);
+same('the counter is in reach again', await underCover(caja), [false, false]);
 
 await caja.page.reload();
 check('reloading an unlocked counter comes back to the counter, with no PIN asked',
   await until(() => says(caja, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(caja)
   && (await caja.page.locator('.pos.caja--pin').count()) === 0, await words(caja));
 
+// The line that says «it came back» is written the instant the PIN is typed, and a page reloaded in that
+// same instant never gets to write it down: the shift is left saying «locked», and the window comes back
+// to its counter all the same. Left exactly so — while the page is away, as it is for the moment of a
+// reload — the counter says it again by itself when it comes back.
+await caja.page.goto('about:blank');
+const leftLocked = await read(`cajaShifts/${S1}`);
+await seed({
+  [`cajaShifts/${S1}`]: {
+    ...leftLocked,
+    lockedMs: leftLocked.log.find((one) => one.k === 'lock').ms,
+    log: leftLocked.log.filter((one) => one.k !== 'unlock'),
+  },
+});
+check('(left so, the office sees that caja as locked)',
+  await until(async () => /Caja 1[^]{0,200}Bloqueada/.test(await panel.text()), { ms: 10000 }), (await panel.text()).slice(0, 400));
+await caja.page.goto(`${site.origin}/caja`);
+check('a window that was at its counter comes back to it, with no PIN asked — its shift saying «locked» or not',
+  await until(() => says(caja, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(caja)
+  && (await caja.page.locator('.pos.caja--pin').count()) === 0, await words(caja));
+await sleep(1000);
+now = await until(async () => {
+  const found = await read(`cajaShifts/${S1}`);
+  return !('lockedMs' in found) && found.log.filter((one) => one.k === 'unlock').length === 1 ? found : null;
+}, { ms: 12000, every: 500 });
+check('and the counter puts its shift right: not locked any more, and the line that was lost is on its journal',
+  !!now, JSON.stringify((await read(`cajaShifts/${S1}`)).log.map((one) => one.k)));
+check('…so the office stops seeing that caja as locked',
+  await until(async () => !/Caja 1[^]{0,200}Bloqueada/.test(await panel.text()), { ms: 10000 }), (await panel.text()).slice(0, 400));
+same('with the counter still in reach, and no keypad over it',
+  [await underCover(caja), await caja.page.locator('.pos.caja--pin').count()], [[false, false], 0]);
+
 // A caja left alone for as long as the office said locks itself.
 await seed({ [`cajaKeys/${K1}`]: { ...(await read(`cajaKeys/${K1}`)), autoLock: 1 } });
 await sleep(500);
+// The minute is counted from the last thing anybody did at it: a key, here and now.
+await caja.page.keyboard.press('Shift');
 const leftAt = Date.now();
 check('left alone for the minute the office set, it locks by itself',
   await until(async () => (await caja.page.locator('.pos.caja--pin').count()) === 1, { ms: 100000, every: 1000 }),
@@ -498,6 +568,8 @@ section('Cerrar turno');
 before = (await prints(caja)).length;
 await caja.page.locator('.pos--home .posinfo--end').click();
 check('the first slide is what the shift came to', await until(async () => /El turno de Caja 1/.test(await flowOf(caja).innerText()), { ms: 8000 }));
+same('while it is being closed the counter under it is out of reach, and the closing\'s own screens are not',
+  await caja.page.evaluate(() => [document.querySelector('.pos--home').inert, document.querySelector('.pos--flow').inert]), [true, false]);
 text = (await flowOf(caja).innerText()).replace(/\s*\n\s*/g, ' | ');
 check('what came in and how, how many payments, how many clients paid',
   /COBRADO \| \$190\.00/i.test(text) && /EFECTIVO · 1 PAGO \| \$140\.00/i.test(text) && /DÉBITO · 1 PAGO \| \$50\.00/i.test(text)
@@ -549,6 +621,12 @@ same('the shift, as it was closed: its figures kept on it',
   ['closed', 'caja', null, 190, 140, 50, 2, 2, 1, 2, 140, null, 'close']);
 same('a closed shift is a record: the computer cannot write on it again',
   await asks(caja, { set: `cajaShifts/${S1}`, data: { status: 'open' } }), 'permission-denied');
+
+// A closed caja is closed for the keyboard too: the counter is still drawn under the keypad, and out of reach.
+same('with the shift closed, the counter under the keypad is inert', await underCover(caja), [true, true]);
+await caja.page.evaluate(() => { for (const tile of document.querySelectorAll('.pos--home .postile')) tile.click(); });
+await sleep(500);
+same('and none of its tiles starts anything', [await caja.page.locator('.pos--flow').count(), await caja.page.locator('.pos.caja--pin').count()], [0, 1]);
 
 before = (await prints(caja)).length;
 await caja.page.getByRole('button', { name: 'Imprimir otra vez el último corte' }).click();

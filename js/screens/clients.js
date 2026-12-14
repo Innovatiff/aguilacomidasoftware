@@ -434,9 +434,11 @@ export function renderClients(context) {
     const ok = await sheet({
       title: t('Periodos sin facturar'),
       build: (close) => h('div.stack.stack-4',
-        alert(t('Se emitirán {invoices} por {amount}, al precio del plan de cada quien.', {
-          invoices: plural(rows.length, 'factura', 'facturas'), amount: moneyFull(total),
-        }), 'brand', 'receipt'),
+        alert(rows.length === 1
+          ? t('Se emitirá 1 factura por {amount}, al precio del plan de cada quien.', { amount: moneyFull(total) })
+          : t('Se emitirán {invoices} por {amount}, al precio del plan de cada quien.', {
+            invoices: plural(rows.length, 'factura', 'facturas'), amount: moneyFull(total),
+          }), 'brand', 'receipt'),
         unpriced.length
           ? alert(t('{clients} fuera por no tener precio en su plan. Ponlo en Ajustes → Precios.', {
             clients: plural(unpriced.length, 'cliente queda', 'clientes quedan'),

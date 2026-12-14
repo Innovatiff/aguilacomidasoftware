@@ -59,7 +59,11 @@ function codeInLink() {
   try { history.replaceState(history.state, '', location.pathname); } catch { /* it stays; harmless */ }
   return cleanPhoneCode(found[1]);
 }
-const linked = codeInLink();
+// Used once. Handed to the activation screen at every sign-out, it activated
+// the phone again by itself a second after somebody pressed «Desactivar este
+// teléfono» — and with a code the office had removed, it brought «Esta cuenta
+// no puede usar Entregas» straight back, with no way to the box for another.
+let linked = codeInLink();
 
 /* --- What kind of sign-in this is ---------------------------------------------------- */
 
@@ -113,15 +117,28 @@ function enter(mode) {
     });
     return;
   }
-  reset(viewActivate, { code: linked });
+  const code = linked;
+  linked = '';
+  reset(viewActivate, { code });
 }
+
+let atKeypad = false;     // the keypad is what is on the screen
 
 /** Inside: the home screen — or, on a delivery phone nobody has opened today, the keypad. */
 function showInside() {
-  const home = () => reset(viewHome, { onStand: showInside });
+  const home = () => { atKeypad = false; reset(viewHome, { onStand: showInside }); };
   if (me.office || seated(today())) { home(); return; }
+  atKeypad = true;
   reset(viewPin, { onIn: home });
 }
+
+// The day turned with the screen on — a phone in its cradle, «Entregar» open,
+// which keeps the screen awake. Whoever typed their PIN yesterday is not who
+// delivers today: the keypad comes up, as it does for a phone taken out of a
+// pocket. Without it the morning's stops were marked under nobody's name.
+setInterval(() => {
+  if (entered === 'device' && !atKeypad && !seated(today())) showInside();
+}, 60 * 1000);
 
 /** When the database was last asked what this phone is. */
 let checkedAt = 0;

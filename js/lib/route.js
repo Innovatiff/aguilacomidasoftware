@@ -29,7 +29,7 @@
 import {
   orderedPlaces, allPlaces, packingSequence, bagsOf, placeKey,
 } from './packing.js';
-import { today as todayKey } from './dates.js';
+import { today as todayKey, addDays } from './dates.js';
 
 /* --- The point of a place --------------------------------------------------- */
 
@@ -235,6 +235,86 @@ export function sameLoad(a, b) {
   if (keys.length !== Object.keys(b || {}).length) return false;
   return keys.every((key) => b[key]
     && a[key].people === b[key].people && a[key].plates === b[key].plates && a[key].bags === b[key].bags);
+}
+
+/* --- The days ahead ------------------------------------------------------------ */
+
+/** How far ahead the count looks: a week covers a closed Sunday and a long weekend. */
+export const AHEAD_DAYS = 7;
+
+/**
+ * What one libreta's van carries on each of the coming days, as far as is
+ * known today: `{ 'YYYY-MM-DD': { stops, people, plates, bags } }` for the
+ * `days` days after `from`.
+ *
+ * The count of a day is the kitchen's and is made that morning (`stopLoads`).
+ * This is the same count made early, for the one thing a driver's phone
+ * cannot work out by itself: a kitchen that serves Monday to Saturday carries
+ * nothing on a Sunday, and a screen that says "0 paradas hoy" and no more
+ * reads as a broken one. With this it can say that today nothing goes out,
+ * and what goes out next.
+ *
+ * Only the totals, on purpose: who gets what is told on its own morning, when
+ * it is certain.
+ *
+ * @param {object}   input
+ * @param {object}   input.line
+ * @param {object[]} [input.lines]
+ * @param {object[]} input.farms
+ * @param {Function} input.rosterOn  (day) => the people being served that day
+ * @param {string}   [input.from]    the day it is worked out on
+ * @param {number}   [input.days]
+ */
+export function loadsAhead({
+  line, lines, farms = [], rosterOn, from = todayKey(), days = AHEAD_DAYS,
+}) {
+  const out = {};
+  for (let i = 1; i <= days; i += 1) {
+    const day = addDays(from, i);
+    const { totals } = stopLoads({
+      line, lines, farms, clients: rosterOn(day) || [], day,
+    });
+    out[day] = {
+      stops: totals.stops, people: totals.people, plates: totals.plates, bags: totals.bags,
+    };
+  }
+  return out;
+}
+
+const whole = (value) => Math.max(0, Math.round(Number(value) || 0));
+
+/**
+ * The days ahead as somebody reads them on `today`:
+ *
+ *   today  what was foreseen for today itself — `null` when nobody worked it
+ *          out (the record is older than a week, or there is none)
+ *   next   the first day after today with something to carry, with its
+ *          totals — `null` when none is known
+ *
+ * @param {object} ahead  the published record: `{ from, days: { day: totals } }`
+ * @param {string} today  "YYYY-MM-DD"
+ */
+export function aheadView(ahead, today) {
+  const days = ahead?.days && typeof ahead.days === 'object' ? ahead.days : {};
+  const read = (day) => {
+    const found = days[day];
+    if (!found || typeof found !== 'object') return null;
+    return {
+      day, stops: whole(found.stops), people: whole(found.people), plates: whole(found.plates), bags: whole(found.bags),
+    };
+  };
+  const later = Object.keys(days).filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day) && day > today).sort();
+  const next = later.map(read).find((one) => one && one.stops > 0) || null;
+  return { today: read(today), next };
+}
+
+/** Whether two forecasts say the same thing, day for day. */
+export function sameAhead(a, b) {
+  const days = Object.keys(a || {});
+  if (days.length !== Object.keys(b || {}).length) return false;
+  return days.every((day) => b[day]
+    && whole(a[day].stops) === whole(b[day].stops) && whole(a[day].people) === whole(b[day].people)
+    && whole(a[day].plates) === whole(b[day].plates) && whole(a[day].bags) === whole(b[day].bags));
 }
 
 /* --- One day's delivery -------------------------------------------------------- */

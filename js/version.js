@@ -14,7 +14,7 @@
 import { formatDayShort } from './lib/dates.js';
 import { t } from './lib/i18n.js';
 
-export const VERSION = { n: 94, day: '2026-12-12', what: t('Cada caja de la tienda tiene su propia app: se abre con su PIN, se bloquea en los descansos y al cerrar el turno imprime su corte. Y en el mostrador, un botón nuevo: el historial de pagos de un cliente') };
+export const VERSION = { n: 95, day: '2026-12-14', what: t('Un día sin entregas ya no sale en ceros: Entregas dice «Hoy no hay entregas en esta libreta» y cuánto lleva la próxima. Y una revisión de todas las apps, con arreglos en Empaque, el Programador, las Cajas, Entregas y la oficina') };
 
 /** "Versión 75" — for the corners with room for a word and a number. */
 export const versionShort = () => t('Versión {n}', { n: VERSION.n });

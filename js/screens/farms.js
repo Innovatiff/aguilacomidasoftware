@@ -19,7 +19,7 @@ import { store, subscribe, farmStats, firstError, startStore } from '../data/sto
 import { matchesFarm } from '../data/farms.js';
 import { matchesSearch } from '../data/clients.js';
 import { clientStatusMeta } from '../lib/model.js';
-import { money, plural, number } from '../lib/format.js';
+import { money, plural } from '../lib/format.js';
 import { t } from '../lib/i18n.js';
 
 export function renderFarms() {
@@ -97,7 +97,16 @@ export function renderFarms() {
     });
   }
 
-  return subscribe(draw);
+  // Data arrives all day — a payment, a message. While somebody is typing in
+  // the search box only the list follows it: drawn whole, the box was rebuilt
+  // under their fingers and the rest of the name went nowhere. (The first
+  // call always draws the whole screen, as in Clientes.)
+  let drawn = false;
+  return subscribe(() => {
+    if (drawn && document.activeElement?.closest?.('.searchbar')) { redraw(); return; }
+    drawn = true;
+    draw();
+  });
 }
 
 /** How many people a search lists under the farms. */
@@ -121,7 +130,7 @@ function farmRow(farm) {
       stats.balance > 0 ? badge(money(stats.balance, { round: true }), 'warn') : null,
       paused ? badge(clientStatusMeta(farm.status).label, clientStatusMeta(farm.status).tone) : null,
       !places ? badge(t('Falta ubicación'), 'bad') : null,
-      stats.meals ? h('span.t-xs.c-soft', t('{meals} comidas/día', { meals: number(stats.meals) })) : null,
+      stats.meals ? h('span.t-xs.c-soft', plural(stats.meals, 'comida/día', 'comidas/día')) : null,
     ].filter(Boolean),
     onClick: () => go(`/farms/${farm.id}`),
   });

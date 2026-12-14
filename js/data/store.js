@@ -32,6 +32,7 @@ import {
 } from '../lib/billing.js';
 import { DEFAULT_PRICING, chargeFor, tierFor } from '../lib/pricing.js';
 import { clientsWithAdvance } from '../lib/advance.js';
+import { clientsBy } from '../lib/schedule.js';
 
 const state = {
   day: today(),
@@ -336,6 +337,19 @@ export const clientById = (id) => state.clients.find((client) => client.id === i
  */
 export const activeClients = () => state.clients.filter((client) => isServing(client, state.day));
 
+/**
+ * Everybody who will be served on a later day, as far as is known now: the
+ * people as the Programador will have left them by that morning (`clientsBy`),
+ * less whoever has had their last day by then. For today, and any day gone
+ * by, it is who is being served today.
+ *
+ * What the count of the days ahead is made with (js/data/delivery-load.js).
+ */
+export const servedOn = (day) => (!day || day <= state.day
+  ? activeClients()
+  : clientsBy(day, state.clients, state.schedule, { farms: state.farms })
+      .filter((client) => isServing(client, day)));
+
 /** Everyone registered at one farm, alphabetical. */
 export const clientsOfFarm = (farmId) =>
   state.clients.filter((client) => client.farmId === farmId);
@@ -373,7 +387,21 @@ export const owedInvoices = () => owedBills();
 
 export const debtors = () => groupByClient(owedBills());
 
-export const unreadCount = () => totalUnread(state.conversations, 'admin');
+export const unreadCount = () => totalUnread(openThreads(), 'admin');
+
+/**
+ * The threads somebody can open: those of a client who exists.
+ *
+ * A file entered by mistake can be deleted, and if that person had written by
+ * then, their thread stays behind with its "1 sin leer". The inbox is built
+ * from the clients, so there was no row to open it from — and the badge on
+ * Mensajes, and «1 mensaje sin leer» on Inicio, could never be cleared.
+ */
+export function openThreads() {
+  if (!state.loaded.clients) return state.conversations;
+  const here = new Set(state.clients.map((client) => client.id));
+  return state.conversations.filter((row) => here.has(row.id));
+}
 
 /** Outstanding invoices for one client. */
 export const invoicesFor = (clientId) =>
@@ -417,9 +445,15 @@ export function clientState(client) {
    * still is not when they then stay after all and the last day comes off
    * their file (`finalPaid`, written by the payment that settled it).
    */
+  // …nor is it somebody whose pay day was moved after they paid: the new
+  // fortnight then begins on days the old one had already covered — paid in
+  // their time, behind us, not ahead. That read as «Pago por adelantado» with
+  // nothing for «Revisar y corregir» to correct (`cycleSetOn` is the day the
+  // pay day was last set).
   const advance = (!!paidThrough && paidThrough >= period.start
     && !isPayable(period, client, state.day)
-    && client.finalPaid !== paidThrough)
+    && client.finalPaid !== paidThrough
+    && !(client.cycleSetOn && client.cycleSetOn > paidThrough))
     || aheadIds().has(client.id);
 
   // A gap is something that stops this person being served or billed. Not

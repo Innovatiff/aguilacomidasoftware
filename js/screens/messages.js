@@ -8,7 +8,7 @@ import {
   searchInput, itemRow, list, avatar, emptyState, skeletonRows, badge,
 } from '../ui/kit.js';
 import { go } from '../lib/router.js';
-import { store, subscribe } from '../data/store.js';
+import { store, subscribe, openThreads } from '../data/store.js';
 import { ensureConversation } from '../data/chat.js';
 import { matchesSearch } from '../data/clients.js';
 import { formatStamp } from '../lib/dates.js';
@@ -95,7 +95,7 @@ export function renderMessages() {
   }
 
   function unreadLabel() {
-    const total = store.conversations.reduce((sum, row) => sum + (Number(row.unreadAdmin) || 0), 0);
+    const total = openThreads().reduce((sum, row) => sum + (Number(row.unreadAdmin) || 0), 0);
     if (!total) return plural(store.clients.length, 'cliente', 'clientes');
     return t('{count} sin leer', { count: total });
   }

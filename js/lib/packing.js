@@ -327,7 +327,7 @@ export const freePlaces = (lines, farms, clients = []) => allPlaces(farms, clien
  */
 export function arrangeLine(lines, lineId, { order = [], added = [] }, farms, clients = []) {
   const real = new Set(allPlaces(farms, clients).map((entry) => entry.key));
-  return (lines || []).map((row) => {
+  const next = (lines || []).map((row) => {
     // The other libreta is not this sheet's to write: it stays exactly as it
     // is stored. Rewriting it "as it was chosen" dropped any key of a house
     // that no longer exists — and that key could be the only thing tying the
@@ -351,6 +351,45 @@ export function arrangeLine(lines, lineId, { order = [], added = [] }, farms, cl
     const rest = placeIds.filter((key) => !chosen.includes(key));
     return { ...row, farmIds: [], placeIds, order: [...chosen, ...rest] };
   });
+  return keepAdopted(lines, next, lineId, farms, clients);
+}
+
+/**
+ * What the other libreta was packing with the rest of a farm, it still packs.
+ *
+ * A house nobody put in a libreta is packed by the one that has the rest of
+ * its farm — while there is exactly one (`adoptingLine`). So writing a house
+ * of that farm into the *other* libreta takes that away without anybody
+ * meaning to: the farm is in both now, and its other new houses, packed until
+ * a moment ago, are in none. Somebody took Casa 8 for their libreta and the
+ * people of Casa 7 were left with nobody to pack them.
+ *
+ * This puts those back where they were being packed, written in this time:
+ * every location that, in `before`, a libreta other than the one being changed
+ * packed with its farm, and that `after` leaves with no libreta at all. They
+ * keep their place in the morning — a location an order does not name goes
+ * after the last of its farm, which is where it already was (`orderedPlaces`).
+ *
+ * Only the other libreta's. What the libreta being changed packed with a farm
+ * is that sheet's own business, and a location somebody chose and then took
+ * out was taken out on purpose.
+ *
+ * @param {object[]} before  the libretas as they were
+ * @param {object[]} after   the libretas as they are about to be saved
+ * @param {string}   lineId  the libreta that was changed
+ */
+export function keepAdopted(before, after, lineId, farms, clients = []) {
+  let out = after || [];
+  for (const entry of allPlaces(farms, clients)) {
+    if (lineOfPlace(before, entry.farm.id, entry.place.id)) continue;
+    const home = adoptingLine(before, entry.farm.id);
+    if (!home || home.id === lineId) continue;
+    if (packingLineOf(out, entry.farm.id, entry.place.id)) continue;
+    out = out.map((row) => (row.id === home.id && !(row.placeIds || []).includes(entry.key)
+      ? { ...row, placeIds: [...(row.placeIds || []), entry.key] }
+      : row));
+  }
+  return out;
 }
 
 export function unassignedPlaces(lines, farms, clients = []) {
@@ -816,6 +855,11 @@ export const duplicatePins = (packers) => {
   const seen = new Set();
   const clashes = new Set();
   for (const packer of packers || []) {
+    // Somebody switched off cannot type their way in (`packerByPin`), so
+    // their number is free — and saving another user with it is allowed
+    // (`pinTakenBy`). Counted here, that showed «número repetido» in red for
+    // as long as the old user was on the list.
+    if (packer.active === false) continue;
     const pin = String(packer.pin || '').trim();
     if (!pin) continue;
     if (seen.has(pin)) clashes.add(pin);

@@ -77,7 +77,7 @@ import {
 import { paymentMethodMeta } from '../lib/model.js';
 import { versionShort } from '../version.js';
 import {
-  today, addDays, formatDay, formatDayLong, formatTime, weekdayName, capitalize, WEEKDAYS_SHORT,
+  today, addDays, formatDay, formatDayLong, formatTime, weekdayName, weekdayShort, capitalize,
 } from '../lib/dates.js';
 
 /**
@@ -381,7 +381,10 @@ export function renderQuick() {
     const ready = store.loaded.clients && store.loaded.farms;
 
     // A tile that starts an action says which one, for the caja's journal.
-    const run = (key, flowOf) => () => { if (ready) { acting = key; flowOf(); } };
+    // Nothing is started on a caja whose counter is under its keypad (see
+    // `guard` in js/caja/main.js): the cover is what stops a hand, this is
+    // the counter itself saying no.
+    const run = (key, flowOf) => () => { if (ready && !station.covered) { acting = key; flowOf(); } };
 
     const tileCharge = () => posTile({
       icon: 'cash', title: t('Cobrar'),
@@ -1072,7 +1075,7 @@ export function renderQuick() {
                     type: 'button', onclick: () => { st.paid = null; api.refresh(); },
                   }, icon('refresh'), h('span', t('Intentar otra vez'))));
               }
-              return paidList(st.client, found.rows);
+              return paidList(st.client, found.rows, found.partial, () => { st.paid = null; api.refresh(); });
             },
           },
         ];
@@ -1094,14 +1097,18 @@ export function renderQuick() {
       api.refresh();
     };
     clientReceipts(client.id)
-      .then((rows) => settle({ rows }))
+      .then(({ rows, partial }) => settle({ rows, partial }))
       .catch(() => settle({ failed: true }));
   }
 
   /** How many payments the list shows; older ones are in the office. */
   const PAID_MOST = 40;
 
-  function paidList(client, rows) {
+  /**
+   * @param {boolean} [partial]  read with no internet: only what this computer remembers
+   * @param {Function} [again]   reads them again
+   */
+  function paidList(client, rows, partial = false, again = null) {
     const voided = cancelledIds(rows);
     const payments = rows.filter((row) => Number(row.amount) > 0 && !row.reversalOf);
     const standing = payments.filter((row) => !voided.has(row.id));
@@ -1110,11 +1117,18 @@ export function renderQuick() {
     const last = standing[0] || null;
 
     return h('div',
+      // With no internet this is what this computer remembers, not what the
+      // person has paid: said first, and nothing below is called "none".
+      partial
+        ? h('div',
+            posNote(t('Sin internet: aquí solo aparecen los pagos que esta computadora recuerda. Pueden faltar pagos; no es su historial completo.'), 'warn'),
+            again ? h('button.posbtn', { type: 'button', onclick: again }, icon('refresh'), h('span', t('Intentar otra vez'))) : null)
+        : null,
       posSummary([
         [t('Debe ahora'), owes > 0.005 ? money(owes) : t('Nada: está al corriente'), { total: true }],
         [t('Último pago'), last
           ? `${capitalize(formatDayLong(last.date, { year: false }))} · ${money(last.amount)}`
-          : t('Ninguno registrado')],
+          : (partial ? t('No se sabe sin internet') : t('Ninguno registrado'))],
         standing.length
           ? [t('Pagos que cuentan'), `${standing.length} · ${money(totalOf(standing))}`]
           : null,
@@ -1148,7 +1162,9 @@ export function renderQuick() {
               ? h('span.posperson__owes.posperson__owes--bad', t('Cancelado'))
               : h('span.posperson__owes.posperson__owes--ok', t('Imprimir')));
           }))
-        : posNote(t('{name} no tiene pagos registrados en el sistema.', { name: firstName(client) }), 'info'));
+        : (partial
+          ? null
+          : posNote(t('{name} no tiene pagos registrados en el sistema.', { name: firstName(client) }), 'info')));
   }
 
   /* --- Comidas al día ----------------------------------------------------- */
@@ -2318,7 +2334,8 @@ function priceLabel(client, patch = {}) {
 const dayWords = (days) => {
   const order = [1, 2, 3, 4, 5, 6, 0];
   const on = order.filter((d) => (days || []).map(Number).includes(d));
-  return on.length ? on.map((d) => WEEKDAYS_SHORT[d]).join(' · ') : t('Ningún día');
+  // Asked for now, in the language in use now — a caja's journal is in Spanish (2023-01-01 was a Sunday).
+  return on.length ? on.map((d) => weekdayShort(addDays('2023-01-01', d))).join(' · ') : t('Ningún día');
 };
 
 /**

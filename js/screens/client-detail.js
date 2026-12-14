@@ -56,9 +56,14 @@ export function renderClientDetail(context) {
   let invoices = [];
   let receipts = [];
   let loadedInvoices = false;
+  // Whether the database has answered for this person at all. Until it has,
+  // "nobody here" means "still asking"; after it, it means there is nobody:
+  // deleted, and reached by the browser's back or by a line of Movimientos.
+  // Without the difference that file was a wheel that never stopped turning.
+  let answered = false;
 
   const stops = [
-    watchClient(clientId, (row) => { client = row; draw(); }, () => draw()),
+    watchClient(clientId, (row) => { client = row; answered = true; draw(); }, () => { answered = true; draw(); }),
     watchClientInvoices(clientId, (rows) => { invoices = rows; loadedInvoices = true; draw(); }, () => { loadedInvoices = true; draw(); }),
     watchClientReceipts(clientId, (rows) => { receipts = rows; draw(); }, () => {}),
     subscribe(() => draw()),
@@ -66,7 +71,14 @@ export function renderClientDetail(context) {
 
   function draw() {
     if (!client) {
-      screen({ title: t('Cliente'), backTo: '/clients', tab: 'clients', body: loading() });
+      screen({
+        title: t('Cliente'),
+        backTo: '/clients',
+        tab: 'clients',
+        body: answered
+          ? h('div.page__inner', alert(t('Este cliente ya no existe.'), 'bad'))
+          : loading(),
+      });
       return;
     }
     screen({
@@ -336,7 +348,7 @@ export function renderClientDetail(context) {
           meter(periodProgress(period), { tone: 'ok' }),
           h('div.t-xs.c-faint',
             [t('{meals}/día', { meals: plural(model.mealsPerDay, 'comida', 'comidas') }),
-              t('{count} días', { count: projection.days }),
+              plural(projection.days, 'día', 'días'),
               projection.extraMeals ? t('+{count} extra', { count: projection.extraMeals }) : null,
             ].filter(Boolean).join(' · ')),
           // The number the counter actually quotes: not the invoice's due date
@@ -517,7 +529,13 @@ export function renderClientDetail(context) {
       dayNoteOf(model)
         ? button(t('Quitar la de hoy'), {
           variant: 'ghost', block: true,
-          onClick: async () => { box.value = ''; },
+          onClick: async () => {
+            try {
+              await setDayNote(model.id, '', today());
+              toastOk(t('Nota de hoy quitada'));
+              close(true);
+            } catch (error) { toastBad(errorText(error)); }
+          },
         })
         : null),
     });
@@ -652,7 +670,9 @@ export function renderClientDetail(context) {
           ? t('Ya estaba pagada en el cuaderno')
           : invoice.fromNotebook
             ? t('{amount} · del cuaderno', { amount: moneyFull(invoice.amount) })
-            : t('{amount} · {meals} comidas entregadas', { amount: moneyFull(invoice.amount), meals: number(invoice.meals) }),
+            : (Number(invoice.meals) === 1
+              ? t('{amount} · 1 comida entregada', { amount: moneyFull(invoice.amount) })
+              : t('{amount} · {meals} comidas entregadas', { amount: moneyFull(invoice.amount), meals: number(invoice.meals) })),
       end: [
         badge(t(STATUS_LABEL[status]), STATUS_TONE[status]),
         balance > 0 ? h('span.t-xs.c-soft', t('Saldo {amount}', { amount: money(balance) })) : null,

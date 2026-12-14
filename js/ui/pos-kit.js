@@ -160,9 +160,11 @@ export function posFind({ clients, value, onPick, balanceOf }) {
     // as "he is not in the system", and that is how a client gets sent home.
     count.hidden = hidden <= 0;
     if (hidden > 0) {
-      mount(count, t('{count} se llaman así · faltan {hidden}, escribe otra palabra de su nombre', {
-        count: found.length, hidden,
-      }));
+      mount(count, hidden === 1
+        ? t('{count} se llaman así · falta 1, escribe otra palabra de su nombre', { count: found.length })
+        : t('{count} se llaman así · faltan {hidden}, escribe otra palabra de su nombre', {
+          count: found.length, hidden,
+        }));
     }
 
     mount(results, rows.map((client) => personRow(client, {

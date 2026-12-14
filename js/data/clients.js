@@ -622,9 +622,14 @@ export async function setClientStatus(clientId, status, client = null) {
  * began eating in was never charged; and their file went on saying «Empieza
  * el…» about somebody already in the libreta.
  */
-const startingEarly = (client, day = today()) => (client?.startsOn && client.startsOn > day
-  ? { startsOn: day, startedOn: day }
-  : {});
+const startingEarly = (client, day = today()) => {
+  if (client?.startsOn && client.startsOn > day) return { startsOn: day, startedOn: day };
+  // The programmed start was cancelled first, which blanks `startsOn` and
+  // leaves the first day where it was: still ahead. Made active now, today is
+  // their first day all the same.
+  if (client?.startedOn && client.startedOn > day) return { startedOn: day };
+  return {};
+};
 
 /** Their last day ("Hasta cuándo come") is behind them. */
 export const lastDayGone = (client, day = today()) => !!client?.endsOn && client.endsOn < day;

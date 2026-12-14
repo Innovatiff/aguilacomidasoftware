@@ -27,7 +27,7 @@ import {
   balanceOf, invoiceStatus, isCharge, invoiceTitle, STATUS_LABEL, STATUS_TONE, dueOf,
 } from '../lib/billing.js';
 import { today, humanDelta, daysBetween } from '../lib/dates.js';
-import { money, moneyFull, number, plural } from '../lib/format.js';
+import { money, moneyFull, plural } from '../lib/format.js';
 import { errorText } from '../firebase.js';
 import { t, tx } from '../lib/i18n.js';
 
@@ -192,7 +192,7 @@ export function renderBilling(context) {
         lead: avatar(invoice.clientName, { size: 'sm' }),
         title: invoice.clientName,
         meta: `${tx(invoiceTitle(invoice))}`
-          + `${isCharge(invoice) ? ` · ${t('deuda')}` : ` · ${t('{n} comidas', { n: number(invoice.meals) })}`}`
+          + `${isCharge(invoice) ? ` · ${t('deuda')}` : ` · ${plural(invoice.meals, 'comida', 'comidas')}`}`
           + `${invoice.farmName ? ` · ${invoice.farmName}` : ''}`,
         end: [
           h('span.w-700', money(invoice.amount, { round: true })),
@@ -249,9 +249,11 @@ export function renderBilling(context) {
     const confirmed = await sheet({
       title: t('Cerrar periodos'),
       build: (close) => h('div.stack.stack-4',
-        alert(t('Se emitirán {invoices} por {amount}, al precio de cada plan.', {
-          invoices: plural(pending.rows.length, 'factura', 'facturas'), amount: moneyFull(pending.total),
-        }), 'brand', 'receipt'),
+        alert(pending.rows.length === 1
+          ? t('Se emitirá 1 factura por {amount}, al precio de cada plan.', { amount: moneyFull(pending.total) })
+          : t('Se emitirán {invoices} por {amount}, al precio de cada plan.', {
+            invoices: plural(pending.rows.length, 'factura', 'facturas'), amount: moneyFull(pending.total),
+          }), 'brand', 'receipt'),
         pending.unpriced.length
           ? alert(t('{clients} fuera por no tener precio en su plan. Revísalo en Ajustes → Precios.',
             { clients: plural(pending.unpriced.length, 'cliente queda', 'clientes quedan') }), 'warn')

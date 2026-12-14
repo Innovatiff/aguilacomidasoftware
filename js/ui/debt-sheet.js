@@ -21,7 +21,7 @@ import { addCharge, owedBills } from '../data/invoices.js';
 import { postSystemMessage } from '../data/chat.js';
 import { balanceOf, periodWord } from '../lib/billing.js';
 import { money, moneyFull } from '../lib/format.js';
-import { formatDayLong, today } from '../lib/dates.js';
+import { formatDayLong, today, isWholeDay } from '../lib/dates.js';
 import { errorText } from '../firebase.js';
 import { t, inSpanish } from '../lib/i18n.js';
 
@@ -94,6 +94,9 @@ export function openDebtSheet({ client, invoices = [], author }) {
           const value = Number(amount);
           if (!(value > 0)) { toastBad(t('El monto debe ser mayor a cero.')); return; }
           if (!reason.trim()) { toastBad(t('Escribe de qué es la deuda.')); return; }
+          // A debt dated in the year 26 was born two thousand years overdue,
+          // and outside every report there is.
+          if (!isWholeDay(date) || date > today()) { toastBad(t('Revisa la fecha de la deuda: escribe el día, el mes y el año completos.')); return; }
 
           busy = true;
           close.hold(true);
@@ -145,7 +148,10 @@ export function openDebtSheet({ client, invoices = [], author }) {
         label: t('Fecha'),
         hint: t('El día en que se generó la deuda, no el día en que la escribes.'),
         control: input({
-          type: 'date', value: date, max: today(),
+          type: 'date', value: date, min: '2000-01-01', max: today(),
+          // Kept as it stands in the box — whole or not — and looked at when
+          // the debt is saved: typed on a keyboard the year arrives a digit
+          // at a time, and "26" is the year 0026 until the rest is typed.
           onchange: (event) => { date = event.target.value || today(); },
         }),
       }),

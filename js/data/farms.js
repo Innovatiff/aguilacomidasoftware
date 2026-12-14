@@ -177,9 +177,11 @@ export async function updateFarm(farmId, patch, previous) {
   }
 }
 
-export async function setFarmStatus(farmId, status) {
+export async function setFarmStatus(farmId, status, farmName = '') {
   await saved(updateDoc(doc(db, 'farms', farmId), { status, updatedAt: serverTimestamp() }));
-  logMovement({ kind: 'farma', text: `Farma ${status === 'active' ? 'activa' : 'inactiva'}`, farmId });
+  // With the farm's name: a line that says only «Farma inactiva» was filed in
+  // Movimientos under nobody, and nobody could tell which farm it was.
+  logMovement({ kind: 'farma', text: `Farma ${status === 'active' ? 'activa' : 'inactiva'}`, farmId, farmName });
 }
 
 /**
@@ -191,7 +193,9 @@ export async function setFarmStatus(farmId, status) {
 export async function deleteFarm(farmId) {
   const roster = await getDocs(query(clientsRef(), where('farmId', '==', farmId)));
   if (!roster.empty) {
-    throw new Error(t('Primero mueve o elimina los {count} clientes de este rancho.', { count: roster.size }));
+    throw new Error(roster.size === 1
+      ? t('Primero mueve o elimina al cliente de este rancho.')
+      : t('Primero mueve o elimina los {count} clientes de este rancho.', { count: roster.size }));
   }
   await deleteDoc(doc(db, 'farms', farmId));
   logMovement({ kind: 'farma', text: 'Borró una farma sin clientes', farmId });
@@ -267,7 +271,9 @@ export async function removeLocation(farm, locationId) {
     where('locationId', '==', locationId),
   ));
   if (!standing.empty) {
-    throw new Error(t('Primero mueve los {count} clientes que están en esa ubicación.', { count: standing.size }));
+    throw new Error(standing.size === 1
+      ? t('Primero mueve al cliente que está en esa ubicación.')
+      : t('Primero mueve los {count} clientes que están en esa ubicación.', { count: standing.size }));
   }
 
   const locations = (farm.locations || []).filter((loc) => loc.id !== locationId);

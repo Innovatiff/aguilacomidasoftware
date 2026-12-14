@@ -81,6 +81,7 @@ import {
 } from '../data/packing.js';
 import { printStickers } from '../ui/print.js';
 import { specialLabel } from '../ui/special-label.js';
+import { noteFor } from '../ui/label.js';
 import {
   packingSequence, lineOf, canDo, bagAt, slideKey, spotIndex,
 } from '../lib/packing.js';
@@ -595,7 +596,11 @@ export function renderPackingRun(context) {
   function clientSlide(slide) {
     const { client } = slide;
     const diet = (client.tags || []).filter(Boolean);
-    const note = String(client.notes || '').trim();
+    // The note the sticker carries: today's, when the office wrote one for
+    // today, and otherwise the one on their file. With the stickers paused
+    // this screen is the only place it is read, and it used to show the file's
+    // note alone — «hoy la recoge su hermano» never reached the packer.
+    const note = noteFor(client, day);
     const bag = bagAt(plan.slides, at);
 
     return h('div.pkperson',

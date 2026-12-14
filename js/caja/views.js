@@ -180,7 +180,7 @@ export function viewSetup({ who, onPick, onCancel }) {
         [t('Tu cuenta'), t('Sale de esta computadora al confirmar')],
       ]),
       chosen.device?.email
-        ? posNote(t('{name} ya estaba en otra computadora. Esa deja de funcionar como caja en cuanto confirmes.', { name: chosen.name }), 'warn')
+        ? posNote(t('{name} ya estaba en otra computadora. Esa deja de funcionar como caja en cuanto confirmes. Si cobró algo sin internet y todavía no lo ha subido, esos pagos se pierden: conéctala primero y espera a que suban.', { name: chosen.name }), 'warn')
         : null,
       said ? posNote(said, 'bad') : null,
       h('div.caja__row',
@@ -258,7 +258,7 @@ export function viewKeypad({ check, length, onOpen, onReprint }) {
     dots.classList.toggle('is-wrong', shake);
 
     mount(msg, wait
-      ? t('Demasiados intentos. Espera {n} segundos.', { n: wait })
+      ? (wait === 1 ? t('Demasiados intentos. Espera 1 segundo.') : t('Demasiados intentos. Espera {n} segundos.', { n: wait }))
       : wrong);
     msg.classList.toggle('is-bad', !!wait || !!wrong);
 
@@ -340,7 +340,19 @@ export function viewKeypad({ check, length, onOpen, onReprint }) {
     if (/^\d$/.test(event.key)) press(event.key);
     else if (event.key === 'Backspace') rub();
     else if (event.key === 'Enter') attempt();
-    else if (event.key === 'Escape' || event.key === 'Delete') { typed = ''; wrong = ''; drawPad(); } else return;
+    else if (event.key === 'Escape' || event.key === 'Delete') { typed = ''; wrong = ''; drawPad(); }
+    else if (event.key === 'Tab') {
+      // Tab goes round this keypad's own buttons and nowhere else: it is the
+      // key that used to walk out of here onto the counter underneath.
+      const stops = [...el.querySelectorAll('button, [href], input, select, [tabindex]:not([tabindex="-1"])')]
+        .filter((one) => !one.disabled && one.getClientRects().length);
+      const at = stops.indexOf(document.activeElement);
+      const to = event.shiftKey
+        ? (at <= 0 ? stops.length - 1 : at - 1)
+        : (at === -1 || at === stops.length - 1 ? 0 : at + 1);
+      stops[to]?.focus();
+    // Any other key is its own business only on something of this keypad's.
+    } else if (el.contains(event.target)) return;
     event.preventDefault();
   };
   window.addEventListener('keydown', onKey, true);

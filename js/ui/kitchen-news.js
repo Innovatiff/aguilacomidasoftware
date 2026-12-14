@@ -27,7 +27,7 @@ import { icon } from '../lib/icons.js';
 import { plural } from '../lib/format.js';
 import { t } from '../lib/i18n.js';
 import {
-  formatDayLong, formatDay, formatTime, capitalize, relativeDay, today as todayKey,
+  formatDayLong, formatDay, formatTime, capitalize, relativeDay, weekdayName, today as todayKey,
 } from '../lib/dates.js';
 
 /* --- What there is to say --------------------------------------------------- */
@@ -292,7 +292,9 @@ export function openNovedades({ read }) {
         groups.map((group) => h('section.knews__day',
           h('h3.knews__dayname', group.day === day
             ? t('Hoy · {day}', { day: formatDay(group.day) })
-            : `${relativeDay(group.day, day)} · ${formatDay(group.day)}`),
+            // «Ayer · 12 de diciembre»; and further back the weekday — `relativeDay`
+            // gives the date itself there, and the line said it twice.
+            : `${relativeDay(group.day, day) === formatDay(group.day) ? capitalize(weekdayName(group.day)) : relativeDay(group.day, day)} · ${formatDay(group.day)}`),
           h('div.knews__list', group.items.map((item) => newsRow(item, day))))),
       ];
     },

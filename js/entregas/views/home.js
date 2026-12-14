@@ -14,11 +14,11 @@ import { button, alert, skeletonRows, badge } from '../../ui/kit.js';
 import { toastOk, toastBad } from '../../ui/overlay.js';
 import { frame, barButton, go, calm } from '../frame.js';
 import {
-  live, subscribe, isReady, linesNow, stopsOf, watchLine, dayStops, carrying, sumLoad,
+  live, subscribe, isReady, linesNow, stopsOf, watchLine, dayStops, dayOff, carrying, sumLoad,
   deliveryRulesMissing, kitchenPoint,
 } from '../state.js';
 import { me, canRoute, myLines } from '../session.js';
-import { rideOf } from '../local.js';
+import { openRide } from '../local.js';
 import { watchWaiting, retryWaiting, refused } from '../sync.js';
 import { shareText, rideAsText } from '../share.js';
 import { pointCount } from '../../lib/route.js';
@@ -26,8 +26,8 @@ import { openMenu } from './menu.js';
 import { viewBuild } from './build.js';
 import { viewPlan } from './plan.js';
 import { viewDeliver } from './deliver.js';
+import { nextDeliveryWords } from '../../ui/route-plan.js';
 import { formatDayLong, formatTime, capitalize, greeting } from '../../lib/dates.js';
-import { plural } from '../../lib/format.js';
 import { t } from '../../lib/i18n.js';
 
 /** @param {object} params `{ onStand }` — the person hands the phone to somebody else */
@@ -41,14 +41,22 @@ export function viewHome({ onStand } = {}) {
     const mine = carrying(today.stops);
     const load = sumLoad(mine);
     const delivered = mine.filter((stop) => stop.done).length;
-    const ride = rideOf(line.id);
-    const riding = ride && !ride.finishedAt;
+    // A day nothing goes out — a Sunday, in a kitchen that serves Monday to Saturday.
+    const off = dayOff(line.id);
+    // A ride of today with at least one stop in it: that is what «Armar la
+    // ruta» will open (see `openRide`). One left from another day is over.
+    const ride = openRide(line.id, live.day);
+    const riding = !!ride && ride.points?.length > 0;
 
     // Whether the stops have a place on the map: said in a line, and in its colour.
     const placed = points.total
       ? (points.missing
-        ? { tone: 'warn', mark: 'pin', text: t('{with} de {total} paradas con ubicación guardada', { with: points.withPoint, total: points.total }) }
-        : { tone: 'ok', mark: 'check', text: t('{total} paradas, todas con ubicación guardada', { total: points.total }) })
+        ? { tone: 'warn', mark: 'pin', text: points.total === 1
+          ? t('1 parada, todavía sin ubicación guardada')
+          : t('{with} de {total} paradas con ubicación guardada', { with: points.withPoint, total: points.total }) }
+        : { tone: 'ok', mark: 'check', text: points.total === 1
+          ? t('1 parada, con ubicación guardada')
+          : t('{total} paradas, todas con ubicación guardada', { total: points.total }) })
       : { tone: 'warn', mark: 'pin', text: t('Esta libreta todavía no tiene ubicaciones.') };
 
     const count = (number, label, mark) => h('div.ent-load__n',
@@ -61,13 +69,26 @@ export function viewHome({ onStand } = {}) {
           ? badge(t('Entregada hoy'), 'ok', 'check')
           : (today.day?.startedAt ? badge(t('En camino'), 'brand', 'truck') : null)),
 
-      today.counted
-        ? h('div.ent-load',
-            count(mine.length, mine.length === 1 ? t('parada hoy') : t('paradas hoy'), 'pin'),
-            count(load.bags, load.bags === 1 ? t('bolsa') : t('bolsas'), 'bag'),
-            count(load.plates, load.plates === 1 ? t('comida') : t('comidas'), 'utensils'))
-        : h('p.ent-trip__wait', icon('clock'),
-            h('span', t('La cocina todavía no publica lo que lleva hoy cada parada. Se ve aquí en cuanto abran el empaque.'))),
+      off.rest
+        // Said in words, with what goes out next: three zeros under "paradas
+        // hoy" read as an app that lost its data, not as a day off.
+        ? h('div.ent-rest',
+            h('p.ent-rest__say', icon('calendar'), h('span', t('Hoy no hay entregas en esta libreta.'))),
+            off.next
+              ? h('div.ent-next',
+                  h('div.ent-next__when', nextDeliveryWords(off.next.day, live.day)),
+                  h('div.ent-load',
+                    count(off.next.stops, off.next.stops === 1 ? t('parada') : t('paradas'), 'pin'),
+                    count(off.next.bags, off.next.bags === 1 ? t('bolsa') : t('bolsas'), 'bag'),
+                    count(off.next.plates, off.next.plates === 1 ? t('comida') : t('comidas'), 'utensils')))
+              : null)
+        : (today.counted
+          ? h('div.ent-load',
+              count(mine.length, mine.length === 1 ? t('parada hoy') : t('paradas hoy'), 'pin'),
+              count(load.bags, load.bags === 1 ? t('bolsa') : t('bolsas'), 'bag'),
+              count(load.plates, load.plates === 1 ? t('comida') : t('comidas'), 'utensils'))
+          : h('p.ent-trip__wait', icon('clock'),
+              h('span', t('La cocina todavía no publica lo que lleva hoy cada parada. Se ve aquí en cuanto abran el empaque.')))),
 
       today.day?.startedAt && mine.length
         ? h('div.ent-progress',
@@ -77,9 +98,9 @@ export function viewHome({ onStand } = {}) {
 
       h(`p.ent-trip__fact.is-${placed.tone}`, icon(placed.mark), h('span', placed.text)),
 
-      riding ? alert(t('Hay un recorrido sin terminar: {n} guardadas.', {
-        n: plural(ride.points.length, 'parada', 'paradas'),
-      }), 'info') : null,
+      riding ? alert(ride.points.length === 1
+        ? t('Hay un recorrido sin terminar: 1 parada guardada.')
+        : t('Hay un recorrido sin terminar: {n} paradas guardadas.', { n: ride.points.length }), 'info') : null,
 
       actions(line, {
         points, riding,

@@ -286,11 +286,28 @@ const fetched = (app, url) => app.page.evaluate(async (address) => {
 }, url);
 
 const turning = await open(site, { path: '/entregas#activar=K7M2-X9QD', gps: { ...WHERE.kitchen, acc: 6 }, worker: true, vector: true });
+// Which squares the screen itself asks for each time the map opens — from the worker's store or from
+// their servers, the page cannot tell. The ones it stands on are asked for every time; the wider ones
+// behind them only while those are slow to come, which is a matter of luck.
+const opened = [];
+let asking = new Set();
+turning.page.on('request', (request) => {
+  const address = request.url();
+  if (address.startsWith(HOST) && place(address)) asking.add(place(address));
+});
+/** Closes the list of one opening — once the screen has asked for its squares. */
+const mapOpened = async () => {
+  await until(() => asking.size > 0, { ms: 10000 });
+  await sleep(400);
+  opened.push(asking);
+  asking = new Set();
+};
 check('a phone that can draw it, with the worker running', await until(() => turning.says('¿Quién entrega?'), { ms: 20000 }) && await controlled(turning));
 await typePin(turning, '4821');
 check('Entregar opens on the map that turns', await toTheMap(turning) && await engineOf(turning) === 'gl', await turning.text());
 check('its squares are asked for through the worker', await until(() => turning.ofm.filter((one) => one.kind === 'square').length >= 2, { ms: 10000 }));
 await sleep(1500);     // the last of them being written down
+await mapOpened();
 let street = await streetsKept(turning);
 const keptSquares = () => street.filter((one) => place(one.url));
 check('how the map is drawn and where its squares are were kept',
@@ -315,6 +332,7 @@ let havePlaces = new Set(keptSquares().map((one) => place(one.url)));
 await turning.page.reload();
 check('reopened, Entregar is the map that turns again', await toTheMap(turning) && await engineOf(turning) === 'gl', await turning.text());
 await sleep(1500);
+await mapOpened();
 same('and no square the phone already had was asked for again',
   turning.ofm.slice(streetAsked).filter((one) => one.kind === 'square' && havePlaces.has(place(one.url))).map((one) => one.url), []);
 check('where the squares are is asked each time: a folder from last month may be gone',
@@ -330,19 +348,27 @@ check('the phone heard of the new folder', await until(async () => (await turnin
   const hit = await (await caches.open(which)).match('https://tiles.openfreemap.org/planet');
   return hit ? JSON.stringify(await hit.json()) : '';
 }, STREETS_CACHE)).includes('20261129_001001_pt')));
+await mapOpened();
 same('and still asks for no square it has: a square kept is shown, whichever folder is asked for',
   turning.ofm.slice(streetAsked).filter((one) => one.kind === 'square' && havePlaces.has(place(one.url))).map((one) => one.url), []);
 
-// A month on, a square is asked for again.
+// A month on, a square is asked for again. One the screen asks for every time it opens here — it did
+// all three times so far — and the closest in: the square the van stands on, not one of the wide ones.
 street = await streetsKept(turning);
-const staleSquare = keptSquares()[0];
+const zoomOf = (one) => Number(place(one.url).split('/')[0]);
+const everyTime = keptSquares().filter((one) => opened.every((asked) => asked.has(place(one.url)))).sort((a, b) => zoomOf(b) - zoomOf(a));
+const staleSquare = everyTime[0] || keptSquares()[0];
+if (process.env.SHOW_SQUARES) {
+  console.log(`      asked each time: ${JSON.stringify(opened.map((asked) => [...asked].sort()))} · kept first: ${place(keptSquares()[0].url)} · chosen: ${place(staleSquare.url)}`);
+}
 await ageStreet(turning, staleSquare.url, MONTH + 3600000);
 streetAsked = turning.ofm.length;
 await turning.page.reload();
 await toTheMap(turning);
 check('a square kept more than a month ago is asked for again when there is signal, from the folder of today',
   await until(() => turning.ofm.slice(streetAsked).some((one) => one.kind === 'square' && place(one.url) === place(staleSquare.url)
-    && one.folder === '20261129_001001_pt'), { ms: 10000 }), JSON.stringify(turning.ofm.slice(streetAsked).map((one) => one.url)));
+    && one.folder === '20261129_001001_pt'), { ms: 10000 }),
+  `${place(staleSquare.url)} :: asked of their servers ${JSON.stringify(turning.ofm.slice(streetAsked).map((one) => one.url))} :: asked by the screen ${JSON.stringify([...asking])}`);
 check('and kept anew', await until(async () => Math.abs(Date.now() - (await streetsKept(turning)).find((one) => one.url === staleSquare.url).kept) < 120000));
 
 // On a farm road.
@@ -435,10 +461,52 @@ const keptNew = await keptIn(used, VERSION);
 same('with every file of the new version kept', SHELL.map(address).filter((url) => !keptNew.includes(url)), []);
 same('the square of map is still there', (await squares(used)).map((one) => one.url), ['https://tile.openstreetmap.org/14/4433/6062.png']);
 same('and so is the one of the map that turns', await keptIn(used, STREETS_CACHE), ['https://tiles.openfreemap.org/planet/-/14/4433/6062.pbf']);
-await typePin(used, '4821');
+// Said as a check, with what the phone shows, instead of stopping the whole run.
+let noKeypad = '';
+try { await typePin(used, '4821'); } catch (error) { noKeypad = `${String(error.message).split('\n')[0]} :: ${used.page.url()} :: ${await used.text()} :: ${JSON.stringify(used.errors).slice(0, 600)}`; }
+check('the keypad is there to type on', !noKeypad, noKeypad);
 check('and the map opens on it', await toTheMap(used) && !!(await allDrawn(used)), `${await used.text()} :: ${JSON.stringify(used.errors)}`);
 if (process.env.SHOTS) await used.page.screenshot({ path: `${process.env.SHOTS}/worker-updated.png` });
 same('no errors on the updated phone', realErrors(used).slice(0, 3), []);
+
+/* ================================================================================== */
+section('Reloaded the moment it opens');
+
+// Who is signed in is kept in one place and stays there. It used to be moved
+// every time a page opened — copied to the browser's database, erased, copied
+// back — and a page reloaded while it was in neither place came back signed
+// out: this phone, asking for its activation code in the middle of a route.
+// (An update does exactly that: it reloads the page just after it opens.)
+const keptSignIn = (app) => app.page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('firebase:authUser')).length);
+await used.page.addInitScript(() => {
+  const kind = Object.getPrototypeOf(window.localStorage);
+  const erase = kind.removeItem;
+  kind.removeItem = function removeItem(key, ...rest) {
+    if (this === window.localStorage && String(key).startsWith('firebase:authUser')) {
+      try { sessionStorage.setItem('test.erased', String((Number(sessionStorage.getItem('test.erased')) || 0) + 1)); } catch { /* counted or not */ }
+    }
+    return erase.call(this, key, ...rest);
+  };
+});
+await used.page.reload();
+await until(() => used.says('paradas hoy'), { ms: 20000 });
+await sleep(1200);
+same('opening the app does not move the sign-in: it is never erased from where it is kept',
+  [await keptSignIn(used), await used.page.evaluate(() => sessionStorage.getItem('test.erased'))], [1, null]);
+// Reloaded again and again, each time a little later after the page starts.
+const seen = [];
+for (const wait of [0, 60, 120, 180, 240, 300, 360, 420, 480, 560, 640, 720]) {
+  await used.page.reload({ waitUntil: 'commit' });
+  await sleep(wait);
+  // (asked again if the page was between two documents when it was asked)
+  seen.push(await keptSignIn(used).catch(() => sleep(300).then(() => keptSignIn(used))).catch(() => 'gone'));
+}
+await used.page.reload();
+check('reloaded twelve times in a row, at every moment of its start, the phone is still signed in',
+  await until(() => used.says('paradas hoy'), { ms: 20000 }) && !(await used.says('Activa este teléfono')),
+  `${JSON.stringify(seen)} :: ${await used.text()}`);
+same('and the sign-in was there every time it was looked for, never erased',
+  [seen.filter((one) => one !== 1), await used.page.evaluate(() => sessionStorage.getItem('test.erased'))], [[], null]);
 await used.close();
 
 await closeBrowser();

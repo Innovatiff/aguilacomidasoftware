@@ -17,6 +17,10 @@
  *   `routeRuns/{id}`      one ride along a route, written stop by stop.
  *   `deliveryDays/{id}`   one libreta's delivery on one day: what the kitchen
  *                         counted for each stop, and what the driver did.
+ *   `deliveryDays/ahead_{lineId}`  what that libreta carries on the days that
+ *                         follow, as far as the kitchen can tell today: the
+ *                         totals only. It is how a phone knows that nothing
+ *                         goes out on a Sunday, and what goes out on Monday.
  *   `placeNotes/{stop}`   what the drivers wrote for one another about a stop.
  *   `roadLegs/{from>to}`  the road between two places, as a van drove it.
  *   `couriers/{code}`     who may deliver, published under a scramble of
@@ -236,9 +240,27 @@ export function saveRun(run) {
 export const dayId = (day, lineId) => `${day}_${lineId}`;
 const dayRef = (day, lineId) => doc(db, 'deliveryDays', dayId(day, lineId));
 
-/** One libreta's delivery today, live: the kitchen's count and what was handed over. */
-export function watchDay(day, lineId, onData, onError) {
-  return onSnapshot(dayRef(day, lineId), (snap) => onData(docData(snap)), onError);
+/*
+ * A listener for whoever is about to *write* over what it hears. Asked with
+ * `{ fresh: true }` it also says, as a second word, whether the answer came
+ * from the database itself or only from what this computer remembers of it —
+ * and says so again when that changes, even if the record did not. A computer
+ * starting up with no internet remembers yesterday; a count written over
+ * "there is nothing published yet" on that memory's word lands on top of the
+ * real one the moment the internet comes back.
+ */
+const heard = (ref, onData, onError, { fresh = false } = {}) => (fresh
+  ? onSnapshot(ref, { includeMetadataChanges: true },
+      (snap) => onData(docData(snap), !snap.metadata.fromCache), onError)
+  : onSnapshot(ref, (snap) => onData(docData(snap)), onError));
+
+/**
+ * One libreta's delivery today, live: the kitchen's count and what was handed over.
+ *
+ * @param {object} [how]  `{ fresh: true }`: `onData(found, fromTheDatabase)` — see `heard`
+ */
+export function watchDay(day, lineId, onData, onError, how) {
+  return heard(dayRef(day, lineId), onData, onError, how);
 }
 
 /**
@@ -326,6 +348,45 @@ export function finishDelivery(day, line) {
   return setDoc(dayRef(day, line.id), {
     date: day, lineId: line.id, lineName: line.name || '', finishedAt: Date.now(), updatedAt: Date.now(),
   }, { merge: true });
+}
+
+/* --- The days ahead --------------------------------------------------------------------- */
+
+/*
+ * Kept with the days, under a name no day can have, so the rules that already
+ * guard them guard this too: the office and the kitchen write it, a delivery
+ * phone may look at it and cannot change what it says.
+ */
+const aheadRef = (lineId) => doc(db, 'deliveryDays', `ahead_${lineId}`);
+
+/**
+ * What one libreta carries on the coming days, live: `{ from, days }` or null.
+ *
+ * @param {object} [how]  `{ fresh: true }`: `onData(found, fromTheDatabase)` — see `heard`
+ */
+export function watchAhead(lineId, onData, onError, how) {
+  return heard(aheadRef(lineId), onData, onError, how);
+}
+
+/**
+ * The coming days of one libreta, published for the phones.
+ *
+ * Written whole: a day that has gone by is not left behind in it.
+ *
+ * @param {object} line
+ * @param {object} ahead  `{ from, days }` — the day it was worked out on, and
+ *   the totals of each day after it (`loadsAhead` in js/lib/route.js)
+ */
+export function publishAhead(line, { from, days }, by = '') {
+  return setDoc(aheadRef(line.id), {
+    kind: 'ahead',
+    lineId: line.id,
+    lineName: line.name || '',
+    from,
+    days,
+    at: Date.now(),
+    by: String(by || ''),
+  });
 }
 
 /* --- Notes about a stop, between drivers ------------------------------------------------ */

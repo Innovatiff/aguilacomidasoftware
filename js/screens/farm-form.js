@@ -305,7 +305,7 @@ export async function renderFarmForm(context) {
                 message: t('El rancho deja de aparecer al generar rutas. Sus clientes, facturas e historial se conservan.'),
                 confirmLabel: t('Poner en pausa'), icon: 'pause',
               })) return;
-              await setFarmStatus(farmId, 'paused');
+              await setFarmStatus(farmId, 'paused', model.name);
               toastOk(t('Rancho en pausa'));
               go(`/farms/${farmId}`);
             },
@@ -313,7 +313,7 @@ export async function renderFarmForm(context) {
         : button(t('Reactivar rancho'), {
             variant: 'ok', block: true, icon: 'play',
             onClick: async () => {
-              await setFarmStatus(farmId, 'active');
+              await setFarmStatus(farmId, 'active', model.name);
               toastOk(t('Rancho reactivado'));
               go(`/farms/${farmId}`);
             },
@@ -322,7 +322,9 @@ export async function renderFarmForm(context) {
         variant: 'danger-soft', block: true, icon: 'ban',
         onClick: async () => {
           if (roster) {
-            toastBad(t('Primero mueve o elimina sus {count} clientes.', { count: roster }));
+            toastBad(roster === 1
+              ? t('Primero mueve o elimina a su cliente.')
+              : t('Primero mueve o elimina sus {count} clientes.', { count: roster }));
             return;
           }
           if (!await confirm({

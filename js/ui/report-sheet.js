@@ -68,6 +68,7 @@ function till(methods) {
 /** Where "clientes activos" and "comidas al día" come from, in one line. */
 function dailyWords(people) {
   if (people.from === 'packed') {
+    if (people.days === 1) return t('Clientes activos y comidas al día: los del único día que se empacó en este periodo.');
     return t('Clientes activos y comidas al día: el promedio de los {days} que se empacó en este periodo.', {
       days: plural(people.days, 'día', 'días'),
     });
@@ -98,7 +99,7 @@ export function reportSheet(report, { business = {}, by = '' } = {}) {
         h('div.rep__kind', t('Reporte')),
         h('div.rep__period', rangeTitle(range)),
         h('div.rep__sub', `${spanIsTitle(range) ? '' : `${rangeSpan(range)} · `}${plural(days.span, 'día', 'días')}`
-          + (days.running ? ` · ${t('{count} transcurridos', { count: days.elapsed })}` : '')))),
+          + (days.running ? ` · ${days.elapsed === 1 ? t('1 transcurrido') : t('{count} transcurridos', { count: days.elapsed })}` : '')))),
 
     /* --- What came in. The first thing anybody looks for, so the biggest. */
     h('div.rep__hero',

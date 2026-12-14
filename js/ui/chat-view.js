@@ -57,7 +57,11 @@ export function chatView({ clientId, role, sender, client, quickReplies = [], em
       messages = rows;
       loaded = true;
       renderMessages();
-      clearUnread();
+      // Read when it is on the screen. Somebody scrolled up in the history
+      // has not seen what just arrived at the bottom; marked read all the
+      // same, it lost its badge and showed two ticks to whoever wrote it.
+      // Scrolling down to it, or coming back to the window, marks it then.
+      if (pinned) clearUnread();
     }, () => { loaded = true; renderMessages(); }),
 
     watchConversation(clientId, (row) => {

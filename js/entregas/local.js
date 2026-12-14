@@ -76,6 +76,17 @@ export const setPinMisses = (state) => write('misses', state);
  * order the stops were reached.
  */
 export const rideOf = (lineId) => read(`ride.${lineId}`);
+/**
+ * The ride in progress on this phone for a libreta, on `day`: today's, and
+ * not closed. One begun on another day is over — the points it saved are on
+ * their farms, and a ride is one morning's order, not something to pick up
+ * on Tuesday where Monday left it. The home and «Armar la ruta» ask the same
+ * question here, so one cannot announce a ride the other will not open.
+ */
+export const openRide = (lineId, day) => {
+  const ride = rideOf(lineId);
+  return ride && ride.day === day && !ride.finishedAt ? ride : null;
+};
 export const keepRide = (ride) => write(`ride.${ride.lineId}`, ride);
 export const dropRide = (lineId) => write(`ride.${lineId}`, null);
 

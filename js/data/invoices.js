@@ -409,7 +409,19 @@ export async function voidCharge(invoice) {
   if ((Number(invoice.paid) || 0) > 0.005) {
     throw new Error(t('Este cargo ya tiene pagos aplicados. Cancela primero el pago.'));
   }
-  await deleteDoc(doc(db, 'invoices', invoice.id));
+  // Asked again of the database, in the same breath as it is deleted: the
+  // copy on the screen was taken before the question «¿Quitar esta deuda?»,
+  // and a payment that landed on it meanwhile went with the debt — leaving a
+  // receipt that could never be cancelled.
+  const ref = doc(db, 'invoices', invoice.id);
+  await runTransaction(db, async (tx) => {
+    const now = await tx.get(ref);
+    if (!now.exists()) throw new Error(t('Ese cargo ya no existe.'));
+    if ((Number(now.data().paid) || 0) > 0.005) {
+      throw new Error(t('Este cargo ya tiene pagos aplicados. Cancela primero el pago.'));
+    }
+    tx.delete(ref);
+  });
   logMovement({
     kind: 'deuda', text: `Quitó una deuda de ${money(invoice.amount)}${invoice.reason ? ` — ${invoice.reason}` : ''}`,
     clientId: invoice.clientId, clientName: invoice.clientName,
@@ -1085,7 +1097,7 @@ async function landed(write, ms = 4000) {
  * And "paid up to" never falls below where it stood before this payment
  * (`paidThroughWas`): what was paid before it still is.
  */
-export async function voidReceipt(receipt, author, { date = '', note = '' } = {}) {
+export async function voidReceipt(receipt, author, { date = '', note = '', respread = false } = {}) {
   if (!receipt?.id) throw new Error(t('Ese recibo ya no existe.'));
   if (Number(receipt.amount) < 0) throw new Error(t('Un recibo de cancelación no se puede cancelar.'));
 
@@ -1292,6 +1304,10 @@ export async function voidReceipt(receipt, author, { date = '', note = '' } = {}
       balanceAfter: 0,
       reversalOf: receipt.id,
       reversalOfFolio: receipt.folio || '',
+      // The first half of spreading a payment that had been kept whole
+      // (`spreadHeld`): the same money is taken again straight after, so a
+      // caja's corte does not count it as a payment cancelled.
+      ...(respread ? { respread: true } : {}),
       takenByName: author?.name || '',
       takenByUid: author?.uid || null,
       // The till and the shift of the payment it cancels: that shift's report
@@ -1345,6 +1361,7 @@ export async function spreadHeld(receipt, client, pricing, author) {
   await voidReceipt(receipt, author, {
     date: day,
     note: `Se repartió en sus quincenas: el recibo ${receipt.folio || receipt.id} se volvió a registrar.`,
+    respread: true,
   });
   return takePayment({
     client,

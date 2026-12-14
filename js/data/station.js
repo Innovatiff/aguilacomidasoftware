@@ -17,6 +17,7 @@ const state = {
   caja: null,       // { id, name, can, autoLock, askFloat, askCount }
   shift: null,      // the open shift, as stored
   takings: [],      // every receipt of that shift, newest first
+  covered: false,   // the keypad, or another of the caja's own screens, is over the counter
 };
 const listeners = new Set();
 let hooks = {};
@@ -31,6 +32,12 @@ export const station = {
   get takings() { return state.takings; },
   /** Whether this caja shows one of its tiles. Cobrar is not asked about. */
   can(key) { return cajaCan(state.caja?.can, key); },
+  /**
+   * Whether the counter is under a cover — locked, closed, being closed. The
+   * cover keeps hands off it; this is the counter itself not starting
+   * anything while it is there, whoever or whatever asks.
+   */
+  get covered() { return state.covered; },
 };
 
 /** What a receipt taken here carries: the caja and its shift. */

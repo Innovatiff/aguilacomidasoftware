@@ -291,7 +291,7 @@ export function renderSettings() {
       sectionLabel(t('Resumen')),
       statGrid([
         stat({ label: t('Clientes activos'), value: number(active), foot: t('en {farms}', { farms: plural(store.farms.length, 'rancho', 'ranchos') }) }),
-        stat({ label: t('Por cobrar'), value: money(cash.outstanding, { round: true }), foot: t('{count} facturas', { count: store.outstanding.length }) }),
+        stat({ label: t('Por cobrar'), value: money(cash.outstanding, { round: true }), foot: plural(store.outstanding.length, 'factura', 'facturas') }),
       ]));
   }
 
@@ -373,8 +373,10 @@ export function renderSettings() {
       title: t('Copiar restricciones a preferencias'),
       build: (close) => h('div.stack.stack-3',
         h('p.t-sm.c-soft',
-          t('{people} su lista de «No puede comer» pero todavía no tienen preferencias. Esto copia una a la otra, una sola vez, sin borrar nada.',
-            { people: plural(waiting.length, 'persona tiene', 'personas tienen') })),
+          waiting.length === 1
+            ? t('1 persona tiene su lista de «No puede comer» pero todavía no tiene preferencias. Esto copia una a la otra, una sola vez, sin borrar nada.')
+            : t('{people} su lista de «No puede comer» pero todavía no tienen preferencias. Esto copia una a la otra, una sola vez, sin borrar nada.',
+              { people: plural(waiting.length, 'persona tiene', 'personas tienen') })),
         alert(t('Después hay que revisarlas. Las preferencias se imprimen en la etiqueta y las alergias no: lo que de verdad sea una alergia hay que quitarlo de preferencias en la ficha de esa persona.'), 'warn', 'alert'),
         asyncButton(t('Copiar a {people}', { people: plural(waiting.length, 'persona', 'personas') }), {
           variant: 'primary', block: true, size: 'lg',

@@ -136,12 +136,32 @@ const shellFor = (pathname) => {
   return pathname.includes('empaque') ? './empaque.html' : './index.html';
 };
 
+/*
+ * What an app cannot open without, and what it can.
+ *
+ * The pages, their styles and every file of the code are needed: all of them
+ * are kept, or this worker does not take over. It used to take over whatever
+ * had come down — and then `activate` threw the copy before it away. A phone
+ * that met an update on a farm road, with signal for half of it, was left
+ * with half a delivery app: a splash, until it found signal again. Now a
+ * download that does not finish leaves the worker that was there, and its
+ * whole copy, in charge, and is tried again the next time the app is opened.
+ *
+ * An icon or a manifest is not worth that: one that will not come is done
+ * without, as before.
+ */
+const SPARE = /\.(svg|png|webmanifest)$/;
+const NEEDED = [...new Set(SHELL.filter((url) => !SPARE.test(url)))];
+const EXTRAS = [...new Set(SHELL.filter((url) => SPARE.test(url)))];
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(VERSION)
-      // addAll fails the whole install if any single file 404s; tolerate that
-      // so a missing optional asset can never brick the app.
-      .then((cache) => Promise.allSettled(SHELL.map((url) => cache.add(url))))
+      .then((cache) => Promise.all([
+        // All of them or none of them: `addAll` writes nothing unless every one arrived.
+        cache.addAll(NEEDED),
+        Promise.allSettled(EXTRAS.map((url) => cache.add(url))),
+      ]))
       .then(() => self.skipWaiting()),
   );
 });

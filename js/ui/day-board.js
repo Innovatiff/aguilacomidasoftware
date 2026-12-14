@@ -52,7 +52,11 @@ export function openDayBoard({ by = '' } = {}) {
   let shown = null;
   let noted = false;
   const note = () => {
-    if (!shown) return;
+    // Only about its own day. A board left open through the night is still
+    // yesterday's when it is finally closed, and its "seen" written then
+    // landed on top of this morning's — the one the menu compares with to say
+    // «El tablero cambió».
+    if (!shown || day !== today()) return;
     noteBoardSeen({ day, plates: shown.plates.total, plan: shown.plan }, by).catch(() => {});
   };
   // Lines somebody opened to see who is in them. Kept across redraws: the
@@ -106,6 +110,11 @@ export function openDayBoard({ by = '' } = {}) {
 
   function paint() {
     if (!open) return;
+    // The day turned over with the board open (the store says so the minute
+    // it happens): what it shows is yesterday's cooking under yesterday's
+    // date, on the screen the cooks read first. It closes; the menu under it
+    // is already today's.
+    if (day !== today()) { close(); return; }
     // Kept where it was: the board is redrawn when a client changes, and a
     // redraw should not throw somebody back to the top of a long list.
     const kept = body.scrollTop;
@@ -142,7 +151,10 @@ export function openDayBoard({ by = '' } = {}) {
       // Counted, and said in red: their food is in every number below, so it
       // gets cooked — but nobody packs it until their location is in a libreta.
       adrift.length
-        ? posNote(adrift.length === 1
+        ? posNote(adriftPlates === 1
+          // One meal is «su comida», not «sus 1 comida».
+          ? t('{people} hoy y no está en ninguna libreta: {list}. Su comida ya está en estas cuentas, en «Sin libreta», para que se cocine — pero nadie la va a empacar hasta que su ubicación entre a una libreta, desde Organizar libreta.', adriftWords)
+          : adrift.length === 1
           ? t('{people} hoy y no está en ninguna libreta: {list}. Sus {meals} ya están en estas cuentas, en «Sin libreta», para que se cocinen — pero nadie las va a empacar hasta que su ubicación entre a una libreta, desde Organizar libreta.', adriftWords)
           : t('{people} hoy y no están en ninguna libreta: {list}. Sus {meals} ya están en estas cuentas, en «Sin libreta», para que se cocinen — pero nadie las va a empacar hasta que su ubicación entre a una libreta, desde Organizar libreta.', adriftWords), 'bad')
         : null,
@@ -216,9 +228,10 @@ function stat({ title, note, big, tally, lines, extra, dark = false }) {
 function whiteboard(kind, lines, opened) {
   const word = kind.title.toLowerCase();
   const people = plural(kind.people.total, 'persona', 'personas');
+  const one = kind.people.total === 1;
   const who = kind.id === 'medias'
-    ? t('{people} que llevan 1 o 2 comidas', { people })
-    : t('{people} que llevan 2 comidas o más', { people });
+    ? (one ? t('1 persona que lleva 1 o 2 comidas') : t('{people} que llevan 1 o 2 comidas', { people }))
+    : (one ? t('1 persona que lleva 2 comidas o más') : t('{people} que llevan 2 comidas o más', { people }));
 
   return h(`section.dwb.dwb--${kind.id}`, { 'aria-label': kind.title },
     h('div.dwb__head',

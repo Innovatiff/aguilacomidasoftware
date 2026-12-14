@@ -254,5 +254,14 @@ export function renderNotebook() {
     });
   }
 
-  return subscribe(draw);
+  // Data arrives all day — a payment, a message. While somebody is typing in
+  // the search box only the list follows it: drawn whole, the box was rebuilt
+  // under their fingers and the rest of the name went nowhere. (The first
+  // call always draws the whole screen, as in Clientes.)
+  let drawn = false;
+  return subscribe(() => {
+    if (drawn && document.activeElement?.closest?.('.searchbar')) { redraw(); return; }
+    drawn = true;
+    draw();
+  });
 }

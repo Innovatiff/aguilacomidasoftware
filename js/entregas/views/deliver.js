@@ -57,7 +57,7 @@ import { sheet, confirm, toastOk, toastBad } from '../../ui/overlay.js';
 import { frame, barButton, goBack, calm } from '../frame.js';
 import {
   live, subscribe, isReady, lineById, watchLine, dayStops, carrying, sumLoad,
-  deliveryRulesMissing, notesRulesMissing, kitchenPoint, routeOf,
+  deliveryRulesMissing, notesRulesMissing, kitchenPoint, routeOf, dayOff,
 } from '../state.js';
 import { me, canRoute, author } from '../session.js';
 import { saveStopPoint, addOtherStop, stopTitle } from '../actions.js';
@@ -74,7 +74,7 @@ import {
   DETOUR, ROAD_SPEED, NOTE_MAX,
 } from '../../lib/route.js';
 import { isApple } from '../device.js';
-import { driveWords } from '../../ui/route-plan.js';
+import { driveWords, nextDeliveryWords } from '../../ui/route-plan.js';
 import { roadBetween, roadTried, askRoute } from '../../data/map-provider.js';
 import { imageryTiles } from '../../lib/esri.js';
 import { choice, setChoice } from '../local.js';
@@ -126,6 +126,13 @@ export function viewDeliver({ lineId }) {
   watchLine(lineId);
   const line = () => lineById(lineId) || { id: lineId, name: '' };
   const who = () => ({ name: me.name, packerId: me.courier?.packerId || '' });
+  /** A day nothing goes out, in words — with the day something does, when the kitchen has said. */
+  const restWords = () => {
+    const { next } = dayOff(lineId);
+    return next
+      ? `${t('Hoy esta libreta no lleva pedidos.')} ${nextDeliveryWords(next.day, live.day)}.`
+      : t('Hoy esta libreta no lleva pedidos.');
+  };
 
   /* --- What is on the screen for as long as it is open ----------------------------- */
 
@@ -181,7 +188,7 @@ export function viewDeliver({ lineId }) {
   let framedFor = '';         // …and for which stop
   let lastDone = null;        // { key, title } — the stop just confirmed, for «Deshacer»
   let undoTimer = null;
-  let started = false;        // this phone already said "the van has left"
+  let started = '';           // the day this phone already said "the van has left" for
   let listDraw = null;        // the open list, to keep it in step with what arrives
   let restUntil = 0;          // the big button does not answer before this
   let restTimer = null;
@@ -437,8 +444,14 @@ export function viewDeliver({ lineId }) {
 
   /** Today, as this screen needs it. */
   function now() {
-    const { stops, counted, day } = dayStops(lineId);
-    const mine = carrying(stops);
+    const found = dayStops(lineId);
+    const { stops, day } = found;
+    // A day off the kitchen foresaw and never had to count — a Sunday on which
+    // none of its computers was opened: nothing is carried, as the home says.
+    // Without this every stop of the route was "to do" on such a day.
+    const rest = !found.counted && dayOff(lineId).rest;
+    const counted = found.counted || rest;
+    const mine = rest ? [] : carrying(stops);
     const numberOf = new Map(mine.map((stop, i) => [stop.key, i + 1]));
     const todo = mine.filter((stop) => !stop.done);
     const done = mine.filter((stop) => stop.done);
@@ -504,9 +517,13 @@ export function viewDeliver({ lineId }) {
   const justNow = () => (fix && Date.now() - fix.at < 6000 ? fix : null);
 
   function begin() {
-    if (started) return;
-    started = true;
-    startDelivery(live.day, line(), who()).catch(() => { started = false; });
+    // For today. A screen left open overnight had said it yesterday, and so
+    // never said it again: the day went on with stops being marked and no
+    // word that anybody had left.
+    const day = live.day;
+    if (started === day) return;
+    started = day;
+    startDelivery(day, line(), who()).catch(() => { if (started === day) started = ''; });
   }
 
   async function confirmDrop(stop) {
@@ -734,7 +751,7 @@ export function viewDeliver({ lineId }) {
           variant: 'ghost', block: true, icon: 'plus', onClick: () => { shut(); addOtherStop(lineId, { first: justNow() }); },
         }),
         state.day?.startedAt && !state.day?.finishedAt && state.todo.length
-          ? button(t('Terminar la entrega (faltan {n})', { n: state.todo.length }), {
+          ? button(state.todo.length === 1 ? t('Terminar la entrega (falta 1)') : t('Terminar la entrega (faltan {n})', { n: state.todo.length }), {
               variant: 'ghost', block: true, icon: 'check', onClick: () => { shut(); finish(state.todo.length); },
             })
           : null);
@@ -879,7 +896,7 @@ export function viewDeliver({ lineId }) {
                   h('div.ent-nav__farm', state.day?.finishedAt
                     ? t('Terminó a las {time}.', { time: formatTime(state.day.finishedAt) })
                     : (total === 1 ? t('La parada de hoy está confirmada.') : t('Las {n} paradas de hoy están confirmadas.', { n: total })))))
-            : alert(state.counted ? t('Hoy esta libreta no lleva pedidos.') : t('Esta libreta todavía no tiene paradas.'), 'info'))),
+            : alert(state.counted ? restWords() : t('Esta libreta todavía no tiene paradas.'), 'info'))),
 
       state.target || total
         ? h('div.ent-nav__act', state.target
@@ -1030,8 +1047,13 @@ export function viewDeliver({ lineId }) {
       arrivedAt('kitchen', kitchen, fix);
     }
     // The van has left: said once, by whoever is driving it, with nobody pressing anything.
-    if (!started && !state.day?.startedAt && me.courier && state.todo.length
-      && isPoint(kitchen) && fix.acc <= 60 && straight(fix, kitchen) > LEFT_KITCHEN) begin();
+    // Left *the kitchen*: seen there on this screen, and now away from it. Being far from
+    // the kitchen is not leaving it — somebody who opened «Entregar» at home at half past
+    // six to look at the day was put down as on the road since half past six. Opened only
+    // once on the road, the first stop confirmed says the van is out.
+    if (started !== live.day && !state.day?.startedAt && me.courier && state.todo.length
+      && isPoint(kitchen) && fix.acc <= 60 && trail.at() === 'kitchen'
+      && straight(fix, kitchen) > LEFT_KITCHEN) begin();
 
     // The dotted line follows the van; the roads themselves do not change with it.
     if (first || !roadTo(state.target, drive(state))?.on) drawMap(state);
@@ -1087,7 +1109,11 @@ export function viewDeliver({ lineId }) {
   const onSignal = () => { roadsAgainAt = 0; if (alive) paint(); };
   window.addEventListener('online', onSignal);
   const stops = [
-    subscribe(paint),
+    // The screen waits for an open sheet to close before it is drawn again;
+    // the list of every stop *is* a sheet, so it is told directly — it used
+    // to go on showing what it showed when it was opened, while the other
+    // van's marks arrived under it.
+    subscribe(() => { paint(); listDraw?.(); }),
     keepAwake(),
     () => gps.stop(),
     () => window.removeEventListener('online', onSignal),

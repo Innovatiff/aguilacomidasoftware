@@ -44,10 +44,19 @@ export function watchClientReceipts(clientId, onData, onError, count = 30) {
  * is answered and gone, so nothing is left listening. Asked for by the
  * person alone and put in order here — a few dozen receipts at most — so it
  * needs no index of its own to exist in the database.
+ *
+ * `partial` says the answer did not come from the database: with no internet
+ * a read like this does not fail — it is answered from whatever this computer
+ * happens to remember, which for a caja is the payments of its own shift and
+ * little else. Shown as the whole history, that told somebody who has paid
+ * for months «Ninguno registrado». The list is still worth showing; it has to
+ * say what it is.
+ *
+ * @returns {Promise<{ rows: object[], partial: boolean }>}
  */
 export async function clientReceipts(clientId) {
   const snap = await getDocs(query(receiptsRef(), where('clientId', '==', clientId)));
-  return listData(snap).sort(byTimeDesc);
+  return { rows: listData(snap).sort(byTimeDesc), partial: snap.metadata.fromCache === true };
 }
 
 /**

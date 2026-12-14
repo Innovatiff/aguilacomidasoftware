@@ -23,7 +23,7 @@ import {
   watchPacking, watchPackers, watchPackRuns, seatedPacker, sitDown, savedSpot,
 } from '../data/packing.js';
 import {
-  packingSequence, packerByPin, longerPinFrom, placementProblems, canDo, spotIndex,
+  packingSequence, packerByPin, longerPinFrom, placementProblems, canDo, spotIndex, orderedPlaces,
 } from '../lib/packing.js';
 import { today, formatDayLong, formatTime, capitalize } from '../lib/dates.js';
 import { versionLabel } from '../version.js';
@@ -123,11 +123,14 @@ export function renderPacking() {
     // length a number that matches nobody is simply wrong, and saying so at
     // once is the difference between "try again" and a keypad that swallows
     // digits until nothing works.
-    const longest = Math.max(4, ...packers.map((one) => String(one.pin || '').length));
+    // Of the people who can enter: somebody switched off with an eight-digit
+    // number made everybody's wrong four digits wait for four more.
+    const inUse = () => packers.filter((one) => one.active !== false).map((one) => String(one.pin || '').length);
+    const longest = Math.max(4, ...inUse());
 
     // One dot per digit the number could have.
     function dotCount() {
-      return Math.max(4, ...packers.map((one) => String(one.pin || '').length));
+      return Math.max(4, ...inUse());
     }
     paintDots();
 
@@ -302,9 +305,13 @@ export function renderPacking() {
               run.done ? t('Terminada') : t('Empezada'))
           : null),
 
+      // A libreta with its houses and nobody eating today — every Sunday, in
+      // a kitchen that serves Monday to Saturday — is not one with no houses.
       h('div.pkline__farms', farmNames.length
         ? farmNames.join(' · ')
-        : t('Sin ubicaciones asignadas')),
+        : (orderedPlaces(setup.lines, line.id, store.farms, roster, { adopt: true }).length
+          ? t('Hoy no come nadie de esta libreta')
+          : t('Sin ubicaciones asignadas'))),
 
       h('div.pkline__nums',
         h('div.pkline__num',
@@ -312,7 +319,7 @@ export function renderPacking() {
           h('span.pkline__l', plan.people === 1 ? t('persona') : t('personas'))),
         h('div.pkline__num',
           h('span.pkline__n', number(plan.plates)),
-          h('span.pkline__l', t('comidas'))),
+          h('span.pkline__l', plan.plates === 1 ? t('comida') : t('comidas'))),
         h('div.pkline__num',
           h('span.pkline__n', number(plan.farmCount)),
           h('span.pkline__l', plan.farmCount === 1 ? t('farma') : t('farmas')))),

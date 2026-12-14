@@ -2168,3 +2168,8 @@
   .cajapin__pad { max-width: 420px; width: 100%; margin: 0 auto; }
   .caja__row { flex-direction: column; }
 }
+
+/* Under a cover — the caja's keypad, the closing of its shift — nothing answers: not to a
+   mouse, and (with `inert`, set by js/caja/main.js) not to a keyboard either. This line is
+   for a browser too old to know the word. */
+.pos[inert], #app[inert] { pointer-events: none; user-select: none; }
