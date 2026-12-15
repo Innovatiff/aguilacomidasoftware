@@ -56,7 +56,19 @@ export function unlockedShift() {
   const found = read(session(), OPEN);
   return found?.id && Date.now() - (Number(found.at) || 0) < FRESH ? String(found.id) : '';
 }
-export const setUnlocked = (shiftId) => write(session(), OPEN, shiftId ? { id: shiftId, at: Date.now() } : null);
+/**
+ * …and who was at its counter, when they had come to it with a number of
+ * their own: a window that reloads by itself goes on under the same name.
+ */
+export function unlockedWho() {
+  const found = read(session(), OPEN);
+  return unlockedShift() && found?.who?.name
+    ? { id: String(found.who.id || ''), name: String(found.who.name) }
+    : null;
+}
+export const setUnlocked = (shiftId, who = null) => write(session(), OPEN, shiftId
+  ? { id: shiftId, at: Date.now(), ...(who?.name ? { who: { id: who.id || '', name: who.name } } : {}) }
+  : null);
 
 /** `{ count, until }` — wrong numbers in a row, and until when the keypad rests. */
 export function pinMisses() {

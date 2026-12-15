@@ -39,7 +39,7 @@ import { renderSettings } from './screens/settings.js';
 import { renderSchedule } from './screens/schedule.js';
 import { renderDelivery, renderDeliveryRoute } from './screens/delivery.js';
 import { renderCajas } from './screens/cajas.js';
-import { cajaAccountOf } from './data/cajas.js';
+import { cajaAccountOf, startCashierPublisher } from './data/cajas.js';
 import { isCajaEmail } from './lib/caja.js';
 import { emptyState, button } from './ui/kit.js';
 import { kitchen } from './lib/mode.js';
@@ -80,6 +80,7 @@ let phase = null;          // 'auth' | 'pending' | 'app'
 let routerStarted = false;
 let stopBadge = null;
 let stopLoad = null;
+let stopCashiers = null;
 let leaveNoAccess = null;
 
 splash(host);
@@ -155,6 +156,8 @@ function enter(next) {
     stopBadge = null;
     stopLoad?.();
     stopLoad = null;
+    stopCashiers?.();
+    stopCashiers = null;
     stopStore();
     // And whatever was open over the screens: a sheet is hung on the document,
     // not on the page, so it used to stay there over the sign-in form — with
@@ -188,6 +191,11 @@ function enter(next) {
   // What each stop carries today, kept published for the delivery phones —
   // which cannot read the clients and so cannot count it themselves.
   stopLoad = startLoadPublisher(() => (kitchen() ? seatedPacker()?.name : '') || session.displayName || '');
+  // Who opens each caja with a number of their own, kept told to the cajas'
+  // computers — which know a person by a scramble of that number, and cannot
+  // read the users to find out that somebody's changed, or that they left.
+  // The office's work, from the panel: the kitchen's page has no cajas.
+  if (!kitchen()) stopCashiers = startCashierPublisher();
 
   // The kitchen's shortcut opens `empaque.html` with no address after it. It
   // is not the panel's home screen that should answer — it is the keypad.

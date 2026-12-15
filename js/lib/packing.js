@@ -811,6 +811,24 @@ export function abilitiesOf(packer) {
 /** Whether one user may do one thing. */
 export const canDo = (packer, key) => abilitiesOf(packer)[key] === true;
 
+/**
+ * How many digits the kitchen's keypad waits for: the longest number among
+ * the people who have something to do in the kitchen. Four at the least.
+ *
+ * At that length a number that is nobody's is simply wrong, and is said so
+ * at once. Which is why it does not count everybody with a number: a driver
+ * or a cashier is one of these users too — it is the one list of people with
+ * a PIN — but theirs opens Entregas or a caja, and nothing on the kitchen's
+ * menu. A cashier's six digits made the kitchen's keypad draw six dots and
+ * swallow two more digits of every wrong four before saying so.
+ */
+export function kitchenPinLength(packers) {
+  const lengths = (packers || [])
+    .filter((one) => one?.active !== false && Object.values(abilitiesOf(one)).some(Boolean))
+    .map((one) => String(one.pin || '').trim().length);
+  return Math.max(4, ...lengths);
+}
+
 /** In words, for the list of users: "Puede hacer todo", "Solo empacar", "5 de 7 permisos". */
 export function abilitiesInWords(packer) {
   const mine = abilitiesOf(packer);

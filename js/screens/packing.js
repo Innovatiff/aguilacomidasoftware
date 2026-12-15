@@ -24,6 +24,7 @@ import {
 } from '../data/packing.js';
 import {
   packingSequence, packerByPin, longerPinFrom, placementProblems, canDo, spotIndex, orderedPlaces,
+  kitchenPinLength,
 } from '../lib/packing.js';
 import { today, formatDayLong, formatTime, capitalize } from '../lib/dates.js';
 import { versionLabel } from '../version.js';
@@ -124,13 +125,13 @@ export function renderPacking() {
     // once is the difference between "try again" and a keypad that swallows
     // digits until nothing works.
     // Of the people who can enter: somebody switched off with an eight-digit
-    // number made everybody's wrong four digits wait for four more.
-    const inUse = () => packers.filter((one) => one.active !== false).map((one) => String(one.pin || '').length);
-    const longest = Math.max(4, ...inUse());
+    // number made everybody's wrong four digits wait for four more. And of
+    // those with something to do here — see `kitchenPinLength`.
+    const longest = kitchenPinLength(packers);
 
     // One dot per digit the number could have.
     function dotCount() {
-      return Math.max(4, ...inUse());
+      return kitchenPinLength(packers);
     }
     paintDots();
 

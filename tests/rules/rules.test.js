@@ -757,6 +757,13 @@ await check('a caja cannot change its own record', setDoc(doc(caja, 'cajas/k1'),
 await check('a caja cannot read another caja\'s key', getDoc(doc(caja, 'cajaKeys/k2')), false);
 await check('a caja cannot list the keys', getDocs(collection(caja, 'cajaKeys')), false);
 await check('a caja cannot change its key', setDoc(doc(caja, 'cajaKeys/k1'), { check: 'c'.repeat(64) }, { merge: true }), false);
+// Who opens a caja with a number of their own is the office's to say: the people are the kitchen's users,
+// and the computer is only handed a scramble of each one's number, on its key.
+await check('a caja cannot read one user\'s PIN', getDoc(doc(caja, 'packers/p1')), false);
+await check('a caja cannot register somebody for the cajas',
+  setDoc(doc(caja, 'packers/p9'), { name: 'Yo', pin: '000000', active: true, caja: { enabled: true, cajaIds: [] } }), false);
+await check('nor name somebody on its own key',
+  updateDoc(doc(caja, 'cajaKeys/k1'), { people: [{ id: 'p9', name: 'Yo', check: 'e'.repeat(64), len: 6 }] }), false);
 await check('a caja cannot list the computers that are cajas', getDocs(collection(caja, 'cajaAccounts')), false);
 await check('a caja cannot read another computer\'s entry', getDoc(doc(caja, `cajaAccounts/${CAJA2}`)), false);
 await check('a caja cannot make itself another caja', setDoc(doc(caja, `cajaAccounts/${CAJA}`), { cajaId: 'k2' }, { merge: true }), false);
@@ -805,6 +812,8 @@ console.log('\n--- Cajas: the office, and everybody else -----------------------
 await check('the office registers a caja', setDoc(doc(admin, 'cajas/k3'), { name: 'Caja 3', pin: '1111', active: true }), true);
 await check('the office lists the cajas', getDocs(collection(admin, 'cajas')), true);
 await check('the office publishes a caja\'s key', setDoc(doc(admin, 'cajaKeys/k3'), { name: 'Caja 3', check: 'd'.repeat(64), len: 4, active: true }), true);
+await check('the office names on a caja\'s key who opens it with their own number',
+  setDoc(doc(admin, 'cajaKeys/k3'), { people: [{ id: 'p1', name: 'Juan', check: 'f'.repeat(64), len: 6 }], hold: false }, { merge: true }), true);
 await check('the office says which computer is which caja',
   setDoc(doc(admin, 'cajaAccounts/caja.nueva123@aguilacocina.app'), { email: 'caja.nueva123@aguilacocina.app', cajaId: 'k3', cajaName: 'Caja 3' }), true);
 await check('the office lists the computers', getDocs(collection(admin, 'cajaAccounts')), true);

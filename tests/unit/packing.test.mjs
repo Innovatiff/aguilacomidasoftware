@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 
 const {
   normalizePacking, arrangeLine, keepAdopted, orderedPlaces, freePlaces, placementProblems,
-  packingSequence, packingLineOf, duplicatePins, packerByPin, pinTakenBy,
+  packingSequence, packingLineOf, duplicatePins, packerByPin, pinTakenBy, kitchenPinLength, ABILITIES,
 } = await import('../../js/lib/packing.js');
 
 const WEEK = [1, 2, 3, 4, 5, 6];
@@ -136,4 +136,24 @@ test('a number is "repeated" only among the people who can enter with it', () =>
   // Two people who can both enter: that is one.
   assert.deepEqual([...duplicatePins([{ ...ana, active: true }, luis, eva])], ['1234']);
   assert.deepEqual([...duplicatePins(null)], []);
+});
+
+test('the kitchen\'s keypad waits for the kitchen\'s numbers, not for a cashier\'s or a driver\'s', () => {
+  const nothing = Object.fromEntries(ABILITIES.map(({ key }) => [key, false]));
+  const ana = { id: 'p1', name: 'Ana', pin: '1234' };                                  // from before permissions: may do everything
+  const luis = { id: 'p2', name: 'Luis', pin: '5678', active: true, can: { ...nothing, pack: true } };
+  const cashier = { id: 'p3', name: 'María', pin: '246810', active: true, can: nothing, caja: { enabled: true, cajaIds: [] } };
+  const driver = { id: 'p4', name: 'Beto', pin: '13579', active: true, can: nothing, delivery: { enabled: true } };
+  assert.equal(kitchenPinLength([ana, luis]), 4);
+  // Six digits that open a caja and nothing on the kitchen's menu: the kitchen's four are still four.
+  assert.equal(kitchenPinLength([ana, luis, cashier, driver]), 4);
+  // The day she is given something to do in the kitchen, her six are waited for.
+  assert.equal(kitchenPinLength([ana, luis, { ...cashier, can: { ...nothing, pack: true } }]), 6);
+  // Somebody switched off is not waited for either, whatever they could do.
+  assert.equal(kitchenPinLength([ana, { ...luis, pin: '56781234', active: false }]), 4);
+  assert.equal(kitchenPinLength([ana, { ...luis, pin: '56781234' }]), 8);
+  // Never fewer than four: with nobody yet, or with numbers shorter than a keypad takes.
+  assert.equal(kitchenPinLength([]), 4);
+  assert.equal(kitchenPinLength(null), 4);
+  assert.equal(kitchenPinLength([{ id: 'p9', name: 'Corto', pin: '12' }]), 4);
 });

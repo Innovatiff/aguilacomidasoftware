@@ -17,7 +17,9 @@
  *   setup     she is in: «¿Qué caja es esta computadora?». Choosing one
  *             makes an account for the computer alone and signs it in.
  *   pin       the computer is a caja: its keypad. The PIN opens the shift
- *             (or goes on with the one that is open).
+ *             (or goes on with the one that is open) — the caja's own, or
+ *             the one of whoever works it: then what is done at the counter
+ *             carries that person's name.
  *   pos       the counter, with the caja's name on everything it does.
  *   locked    the same keypad over the counter, for a break. The shift
  *             stays open; nothing under it can be seen or pressed.
@@ -52,13 +54,13 @@ import {
   openSetup, watchCajasFor, linkThisComputer, cajaAccountOf, watchCajaKey, watchOpenShift,
   watchShiftReceipts, openShift, noteShift, lockShift, unlockShift, getShift, shiftReceipts, cajasRefused,
 } from '../data/cajas.js';
-import { isCajaEmail, cajaCheck, shiftReport } from '../lib/caja.js';
+import { isCajaEmail, whoOpens, pinLengths, shiftReport } from '../lib/caja.js';
 import {
   viewDoor, viewSetup, viewKeypad, viewFloat, viewNotice, tick,
 } from './views.js';
 import { runClose } from './closing.js';
 import {
-  knownCaja, rememberCaja, unlockedShift, setUnlocked, lastClosed, rememberClosed, forgetCaja,
+  knownCaja, rememberCaja, unlockedShift, unlockedWho, setUnlocked, lastClosed, rememberClosed, forgetCaja,
 } from './local.js';
 import { today, formatTime } from '../lib/dates.js';
 import { t } from '../lib/i18n.js';
@@ -82,7 +84,8 @@ let me = null;             // { email, cajaId, cajaName } once it is a caja
 let key = null;            // its key, as the office last wrote it
 let keyHeard = false;      // whether the database has answered about the key
 let shift;                 // undefined: not heard yet · null: none open · the open one
-let wantOpen = false;      // the PIN was right before the shift was known
+let wantOpen = null;       // the PIN was right before the shift was known: `{ who }`
+let cashier = null;        // { id, name }: whoever is at the counter with a number of their own
 let stops = [];            // listeners that belong to being a caja
 let stopReceipts = null;
 let takingsOf = '';        // the shift the receipts on the station belong to
@@ -101,6 +104,21 @@ let checkedAt = 0;
 let resumeTimer = null;
 
 const lower = (email) => String(email || '').trim().toLowerCase();
+
+/**
+ * Who is at the counter from here on.
+ *
+ * A person, when the number typed was theirs: what they do is written down
+ * under their name and the caja's («María · Caja 1») — a receipt, a line in
+ * Movimientos, the shift's own journal. Nobody in particular when it was the
+ * caja's own number: then it is the caja's name alone, as it always was.
+ */
+function seat(person) {
+  cashier = person?.name ? { id: String(person.id || ''), name: String(person.name) } : null;
+  const caja = me?.cajaName || '';
+  setAlias(cashier && caja ? `${cashier.name} · ${caja}` : (cashier?.name || caja));
+  if (station.who?.id !== cashier?.id || station.who?.name !== cashier?.name) setStation({ who: cashier });
+}
 
 const RULES_OFFICE = t('Falta un paso en Firebase: publicar las reglas nuevas (Firestore → Reglas, pegar el archivo firestore.rules completo y Publicar). Hasta entonces no se puede activar una caja.');
 /**
@@ -287,8 +305,8 @@ function enterCaja(found) {
   key = null;
   keyHeard = false;
   shift = undefined;
-  wantOpen = false;
-  setAlias(found.cajaName);
+  wantOpen = null;
+  seat(null);
   setStation({ caja: cajaOf(found, null), shift: null, takings: [] });
 
   // A refusal here is the database saying this computer is not a caja any
@@ -333,10 +351,11 @@ function leaveCaja() {
   key = null;
   keyHeard = false;
   shift = undefined;
-  wantOpen = false;
+  wantOpen = null;
   keypadNote = null;
+  cashier = null;
   setAlias('');
-  setStation({ caja: null, shift: null, takings: [] });
+  setStation({ caja: null, who: null, shift: null, takings: [] });
 }
 
 /**
@@ -399,7 +418,8 @@ function onKey(found) {
     me = { ...me, cajaName: found.name };
     rememberCaja(me);
   }
-  setAlias(me?.cajaName || '');
+  // The same person, under the caja's name as it is now.
+  seat(cashier);
   if (me) setStation({ caja: cajaOf(me, found) });
   // Switched off in the office with the counter open: it locks, and the
   // keypad says why.
@@ -419,6 +439,7 @@ function onShift(found) {
     closeSheets();
     setUnlocked(null);
     phase = 'pin';
+    seat(null);
     keypadNote = { text: t('La oficina cerró este turno. Escribe el PIN para empezar otro.'), tone: 'warn' };
     showKeypad();
     return;
@@ -431,13 +452,16 @@ function onShift(found) {
   // or by somebody's F5 — goes back to the counter without asking again.
   if (phase === 'pin' && first && found && unlockedShift() === found.id && found.day === today()
     && key?.active !== false) {
+    // Under the name it was working under a moment ago.
+    seat(unlockedWho());
     backIfLeftLocked(found);
     enterPos();
     return;
   }
   if (wantOpen) {
-    wantOpen = false;
-    pinOk();
+    const { who } = wantOpen;
+    wantOpen = null;
+    pinOk(who);
     return;
   }
   // It was waiting to go back to the counter, and is not going to.
@@ -457,12 +481,23 @@ function onShift(found) {
  * a break that never ended. Once for each lock, so a line that cannot be
  * written is not tried for ever.
  */
-let answeredLock = 0;
+const answeredLocks = new Set();
+let ownLock = 0;           // when this window last locked the shift
 function backIfLeftLocked(found) {
   const since = Number(found?.lockedMs) || 0;
-  if (!since || since === answeredLock) return;
-  answeredLock = since;
-  unlockShift(found);
+  if (!since || answeredLocks.has(since)) return;
+  answeredLocks.add(since);
+  unlockShift(found, cashier);
+}
+/**
+ * The PIN was typed after a lock: that lock is answered for. Both the one the
+ * shift shows and the one this window wrote itself — typed fast enough, the
+ * PIN comes before the database has shown this window its own lock, and when
+ * it then does, that is not a shift left locked.
+ */
+function lockAnswered() {
+  if (Number(shift?.lockedMs)) answeredLocks.add(Number(shift.lockedMs));
+  if (ownLock) answeredLocks.add(ownLock);
 }
 
 /** Keeps the station's takings on the shift that is open. */
@@ -485,9 +520,10 @@ function followReceipts(id) {
 
 function showKeypad() {
   show('pin', viewKeypad({
-    check: (digits) => (key && me ? cajaCheck(me.cajaId, digits) === key.check : null),
-    length: () => Number(key?.len) || 0,
-    onOpen: pinOk,
+    // Whose number it is: the caja's own, or that of somebody who works it.
+    check: (digits) => (key && me ? (whoOpens(key, me.cajaId, digits) || false) : null),
+    lengths: () => pinLengths(key),
+    onOpen: (digits) => pinOk(key && me ? whoOpens(key, me.cajaId, digits) : null),
     onReprint: reprintLast,
   }));
   paintKeypad();
@@ -515,20 +551,28 @@ function paintKeypad() {
   });
 }
 
-/** The right number was typed. */
-function pinOk() {
-  if (!me || key?.active === false) return;
+/**
+ * A right number was typed: the caja's own, or somebody's.
+ *
+ * @param {object|null} who  `{ id, name }` — both empty for the caja's own number
+ */
+function pinOk(who) {
+  if (!me || key?.active === false || !who) return;
   recheck();
   // Not heard about the shift yet: the answer is a moment away, and opening
   // a second one over a shift that is already open is the thing to avoid.
   if (shift === undefined) {
-    wantOpen = true;
+    wantOpen = { who };
     return;
   }
+  // Whoever typed it is at the counter from here on — also when somebody
+  // else opened the shift, and this is who comes back from the break.
+  seat(who);
   // Back from a break — also when the page was reloaded while it was locked,
   // which the shift itself remembers.
   if (shift && shift.day >= today() && (phase === 'locked' || shift.lockedMs)) {
-    unlockShift(shift);
+    lockAnswered();
+    unlockShift(shift, cashier);
     enterPos();
     return;
   }
@@ -562,7 +606,7 @@ function begin(float) {
   // Opened meanwhile from another window of this same caja: that one is the
   // shift. A second one, open and empty, would want a corte of its own.
   if (shift) { enterPos(); return; }
-  const opened = openShift({ id: me.cajaId, name: me.cajaName }, float);
+  const opened = openShift({ id: me.cajaId, name: me.cajaName }, float, cashier);
   shift = opened;
   setStation({ shift: opened });
   followReceipts(opened.id);
@@ -578,7 +622,7 @@ function enterPos() {
   guard();
   keypadNote = null;
   lastActive = Date.now();
-  setUnlocked(shift?.id || '');
+  setUnlocked(shift?.id || '', cashier);
   if (!posOn) mountPos();
   else if (path() !== '/rapido') go('/rapido', { replace: true });
 }
@@ -622,7 +666,7 @@ function lock() {
   if (path() !== '/rapido') go('/rapido', { replace: true });
   setUnlocked(null);
   phase = 'locked';
-  lockShift(shift);
+  ownLock = lockShift(shift, cashier) || 0;
   showKeypad();
   recheck();
 }
@@ -643,6 +687,7 @@ function closeNow({ stale = false } = {}) {
     takings: () => station.takings,
     loaded: () => takingsLoaded,
     business: () => business,
+    who: () => cashier,
     stale,
     // Written: from here on it is the last corte of this computer, and the
     // window is not one to come back into without the PIN — whether or not
@@ -661,6 +706,8 @@ function closeNow({ stale = false } = {}) {
         startShift();
         return;
       }
+      // The shift is over, and nobody is at the counter until the next number.
+      seat(null);
       keypadNote = {
         text: t('A las {time} se cerró el turno, y su reporte se mandó a imprimir.', { time: formatTime(new Date(closed.closedMs)) }),
         tone: 'ok',
@@ -696,7 +743,7 @@ async function reprintLast() {
 setStationHooks({
   lock,
   close: () => closeNow(),
-  note: (entry) => { if (shift) noteShift(shift, entry); },
+  note: (entry) => { if (shift) noteShift(shift, { ...entry, by: cashier?.name }); },
 });
 
 /* --- Who is signed in --------------------------------------------------------------------- */
@@ -743,7 +790,7 @@ setInterval(() => {
   tick();
   // Still open and unlocked: said again, so a reload in the next moments
   // comes back here and one much later does not.
-  if (phase === 'pos' && shift) setUnlocked(shift.id);
+  if (phase === 'pos' && shift) setUnlocked(shift.id, cashier);
   // Left alone for as long as the office said: it locks itself. Also with
   // «Cerrar turno» half done, or the float's question on the screen — both
   // used to stay there for hours, one press away from the counter.

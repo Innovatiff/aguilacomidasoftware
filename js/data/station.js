@@ -15,6 +15,7 @@ import { cajaCan } from '../lib/caja.js';
 
 const state = {
   caja: null,       // { id, name, can, autoLock, askFloat, askCount }
+  who: null,        // { id, name }: whoever is at the counter with a number of their own
   shift: null,      // the open shift, as stored
   takings: [],      // every receipt of that shift, newest first
   covered: false,   // the keypad, or another of the caja's own screens, is over the counter
@@ -26,6 +27,11 @@ export const station = {
   /** The caja this computer is, or null. */
   get caja() { return state.caja; },
   get name() { return state.caja?.name || ''; },
+  /**
+   * Who is at the counter, when they came to it with their own number — or
+   * null, when it was opened with the caja's.
+   */
+  get who() { return state.who; },
   /** The shift that is open on it, or null. */
   get shift() { return state.shift; },
   /** What this shift has taken, newest first — cancellations among them. */

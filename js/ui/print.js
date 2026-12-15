@@ -190,6 +190,12 @@ export function shiftSheet(shift, report, { business, copy = false } = {}) {
     closed && opened && dayKey(closed) !== dayKey(opened)
       ? line(t('CERRO EL {date}', { date: stampDay(dayKey(closed)) })) : null,
     line(t('DURACION: {time}', { time: lasted(report.lastsMs) })),
+    // Who had the drawer: whoever opened it with a number of their own, and
+    // whoever closed it — and everybody in between, when there were more.
+    report.openedBy ? line(t('ABRIO EL TURNO: {name}', { name: upper(report.openedBy) })) : null,
+    report.closedBy ? line(t('CERRO EL TURNO: {name}', { name: upper(report.closedBy) })) : null,
+    (report.cashiers || []).length > [...new Set([report.openedBy, report.closedBy].filter(Boolean))].length
+      ? line(t('EN LA CAJA: {names}', { names: upper(report.cashiers.join(', ')) })) : null,
     shift.closedBy === 'office'
       ? line(t('CERRADO DESDE LA OFICINA{by}', { by: shift.closedByName ? `: ${shift.closedByName}` : '' }))
       : null,

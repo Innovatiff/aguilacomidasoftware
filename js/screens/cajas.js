@@ -11,6 +11,11 @@
  *   signs in there once and picks it); taking it off here cuts it off
  *   wherever it is.
  *
+ *   **Cajeros** — the people who work the cajas, each with a PIN of their
+ *   own: any of them opens a caja with it, and what is done there — a
+ *   receipt, the shift, its corte — carries their name. They are the same
+ *   users the kitchen has (one person, one PIN, everywhere).
+ *
  *   **Ahora** — on each caja: whether its shift is open, since when, whether
  *   it is locked for a break, and what it has taken so far.
  *
@@ -28,7 +33,7 @@ import { icon } from '../lib/icons.js';
 import { screen, lifetime } from '../ui/shell.js';
 import {
   card, button, asyncButton, input, field, sectionLabel, alert, select, skeletonRows,
-  dataErrorCard, emptyState, list, itemRow, badge, switchRow, defList, defRow,
+  dataErrorCard, emptyState, list, itemRow, badge, switchRow, defList, defRow, avatar,
 } from '../ui/kit.js';
 import { sheet, confirm, toastOk, toastBad } from '../ui/overlay.js';
 import { go } from '../lib/router.js';
@@ -36,11 +41,14 @@ import { session } from '../data/session.js';
 import { store, subscribe, printContext } from '../data/store.js';
 import {
   watchCajas, saveCaja, removeCaja, unlinkComputer, watchOpenShifts, watchShifts, shiftReceipts,
-  closeShiftFromOffice, cajasRefused,
+  closeShiftFromOffice, cajasRefused, setPackerCaja,
 } from '../data/cajas.js';
+import { watchPackers, savePacker } from '../data/packing.js';
 import {
-  CAJA_ACTIONS, AUTOLOCK_CHOICES, cajaAbilities, shiftReport, lasted, msOf,
+  CAJA_ACTIONS, AUTOLOCK_CHOICES, cajaAbilities, shiftReport, lasted, msOf, opensCaja, isCajaPin,
 } from '../lib/caja.js';
+import { ABILITIES, abilitiesOf, duplicatePins } from '../lib/packing.js';
+import { pinDigits } from '../lib/pin.js';
 import {
   shiftFigures, shiftLists, shiftWhen, differenceWords, paidWords,
 } from '../ui/shift-report.js';
@@ -115,6 +123,7 @@ function rulesCard() {
 export function renderCajas() {
   const life = lifetime();
   let cajas = null;
+  let people = null;          // the kitchen's users: whoever has a PIN
   let open = [];
   let shifts = null;
   let refused = false;
@@ -127,6 +136,8 @@ export function renderCajas() {
   };
   const stops = [
     watchCajas((rows) => { cajas = rows; refused = false; paint(); }, fail),
+    // Not being able to read the users is not a reason to hide the cajas.
+    watchPackers((rows) => { people = rows; paint(); }, () => { people = people || []; paint(); }),
     watchOpenShifts((rows) => { open = rows; paint(); }, fail),
     watchShifts((rows) => { shifts = rows; paint(); }, fail),
     // What an open shift has taken so far is read off the panel's own till.
@@ -169,6 +180,13 @@ export function renderCajas() {
             })),
 
       h('div.stack.stack-3',
+        sectionLabel(t('Cajeros · {n}', { n: cashiers().length }), button(t('Nuevo cajero'), {
+          variant: 'soft', size: 'sm', icon: 'userPlus', onClick: () => cashierSheet(null),
+        })),
+        h('p.rnote', t('Cada persona abre la caja con su propio PIN, y lo que hace ahí —un cobro, el turno, su corte— lleva su nombre. El PIN de cada caja la sigue abriendo, para quien no tenga uno.')),
+        people === null ? skeletonRows(2) : cashierList()),
+
+      h('div.stack.stack-3',
         sectionLabel(t('Cortes')),
         h('p.rnote', t('Cada turno que se cerró, con el reporte que imprimió. Toca uno para verlo completo o imprimirlo otra vez.')),
         shifts === null
@@ -193,7 +211,7 @@ export function renderCajas() {
         h('li', t('Registra aquí la caja, con su nombre y su PIN.')),
         h('li', t('En la computadora de esa caja abre la dirección de arriba.')),
         h('li', t('Entra ahí una vez con tu correo y tu contraseña de la oficina, y escoge qué caja es. Tu cuenta no se queda en esa computadora.')),
-        h('li', t('Desde entonces se abre cada día con el PIN de la caja.')))));
+        h('li', t('Desde entonces se abre cada día con un PIN: el de la caja, o el de cada persona que registres abajo, en Cajeros.')))));
   }
 
   /* --- One caja ----------------------------------------------------------------- */
@@ -233,7 +251,8 @@ export function renderCajas() {
             onclick: () => { if (seen) shown.delete(caja.id); else shown.add(caja.id); paint(); },
           }, icon(seen ? 'eyeOff' : 'eye')))),
         shift ? defRow(t('Turno'), t('Abierto desde las {time}', { time: formatTime(new Date(shift.openedMs)) })
-          + (shift.day !== dayKey() ? ` · ${formatDayShort(shift.day)}` : '')) : null,
+          + (shift.day !== dayKey() ? ` · ${formatDayShort(shift.day)}` : '')
+          + (shift.openedByName ? ` · ${shift.openedByName}` : '')) : null,
         shift?.lockedMs ? defRow(t('Bloqueada'), t('Desde las {time}', { time: formatTime(new Date(shift.lockedMs)) })) : null,
         now ? defRow(t('Cobrado en el turno'), `${money(now.collected)} · ${plural(now.payments, 'pago', 'pagos')}`, { total: true }) : null,
         now ? defRow(t('Clientes que pagaron'), String(now.clients)) : null,
@@ -357,6 +376,149 @@ export function renderCajas() {
     });
   }
 
+  /* --- Who works them ---------------------------------------------------------------- */
+
+  const cashiers = () => (people || []).filter((one) => one.caja?.enabled);
+  const namesOf = (rows) => {
+    const names = rows.map((one) => one.name);
+    return names.length > 1 ? `${names.slice(0, -1).join(', ')} ${t('y')} ${names[names.length - 1]}` : (names[0] || '');
+  };
+  /** The caja whose own number is this person's too, among those they open. */
+  const sameAsCaja = (person, ids = person.caja?.cajaIds || []) => (cajas || []).find((caja) =>
+    (!ids.length || ids.includes(caja.id)) && pinDigits(caja.pin) && pinDigits(caja.pin) === pinDigits(person.pin)) || null;
+
+  function cashierList() {
+    const clashes = new Set(duplicatePins(people));
+    const working = cashiers();
+    const rest = people.filter((one) => !one.caja?.enabled && one.active !== false);
+
+    const row = (person) => {
+      const on = !!person.caja?.enabled;
+      const theirs = (cajas || []).filter((caja) => opensCaja(person, caja.id));
+      const digits = pinDigits(person.pin).length;
+      const meta = on
+        ? [
+            !(person.caja.cajaIds || []).length ? t('Abre todas las cajas')
+              : (theirs.length ? t('Abre {names}', { names: namesOf(theirs) }) : t('Sin caja: escógele una')),
+            digits === 1 ? t('PIN de 1 número') : t('PIN de {n} números', { n: digits }),
+          ].join(' · ')
+        : t('No cobra en las cajas');
+      return itemRow({
+        lead: avatar(person.name),
+        title: person.name,
+        meta,
+        end: person.active === false ? badge(t('Desactivado'), 'muted')
+          : clashes.has(String(person.pin || '').trim()) ? badge(t('PIN repetido'), 'bad')
+            : (on && !isCajaPin(String(person.pin ?? '').trim())) ? badge(t('PIN no válido'), 'bad')
+              : (on && sameAsCaja(person)) ? badge(t('Mismo PIN que una caja'), 'bad')
+                : null,
+        onClick: () => cashierSheet(person),
+      });
+    };
+
+    return h('div.stack.stack-3',
+      working.length
+        ? list(working.map(row), { card: true })
+        : alert(t('Todavía nadie tiene su propio PIN para las cajas: cada caja se abre con el suyo. Crea a cada persona con «Nuevo cajero», o toca a alguien de la lista.'), 'info'),
+      rest.length
+        ? h('details.dv-more',
+            h('summary', t('Usuarios de la cocina que no cobran · {n}', { n: rest.length })),
+            list(rest.map(row), { card: true }))
+        : null);
+  }
+
+  /**
+   * One person: their name, their PIN, and which cajas it opens.
+   *
+   * A new one is created as a kitchen user with no kitchen permissions — their
+   * PIN opens the cajas and nothing on the kitchen's menu. Somebody who is
+   * already a user keeps everything they had: this only adds the cajas.
+   */
+  async function cashierSheet(person) {
+    const others = (people || []).filter((one) => one.id !== person?.id);
+    // Somebody tapped on the list of those who do not is about to.
+    let enabled = person ? (person.caja ? !!person.caja.enabled : true) : true;
+    let everywhere = !(person?.caja?.cajaIds || []).length;
+    const picked = new Set((person?.caja?.cajaIds || []).filter((id) => (cajas || []).some((one) => one.id === id)));
+
+    const name = input({ value: person?.name || '', placeholder: t('Nombre y apellido'), autocomplete: 'off', maxlength: 60 });
+    const pin = input({
+      value: person?.pin || '', inputmode: 'numeric', maxlength: 8, autocomplete: 'off', placeholder: t('4 a 8 números'),
+    });
+    pin.oninput = () => { pin.value = pin.value.replace(/\D/g, '').slice(0, 8); };
+
+    const where = h('div.stack.stack-3');
+    const paintWhere = () => where.replaceChildren(...(enabled ? [
+      card(h('div.stack.stack-2',
+        switchRow(t('Abre todas las cajas'), {
+          checked: everywhere,
+          onChange: (value) => { everywhere = value; paintWhere(); },
+          hint: t('También las que se registren después.'),
+        }),
+        everywhere ? null : (cajas || []).map((caja) => switchRow(caja.name, {
+          checked: picked.has(caja.id),
+          onChange: (value) => { if (value) picked.add(caja.id); else picked.delete(caja.id); },
+        })))),
+    ] : []));
+    paintWhere();
+
+    const done = await sheet({
+      title: person ? person.name : t('Nuevo cajero'),
+      build: (close) => h('div.stack.stack-4',
+        person?.active === false
+          ? alert(t('Está desactivado en Empaque → Configurar: su PIN no abre nada hasta que lo actives ahí.'), 'warn')
+          : null,
+        field({ label: t('Nombre'), hint: t('Como sale en los recibos y en los cortes.'), control: name }),
+        field({
+          label: t('PIN'),
+          hint: person
+            ? t('De 4 a 8 números. Es su PIN en todo: si también empaca o entrega, cambia ahí también.')
+            : t('De 4 a 8 números, y cada persona tiene el suyo. Con él abre la caja y vuelve de un descanso.'),
+          control: pin,
+        }),
+        person
+          ? card(switchRow(t('Cobra en las cajas'), {
+              checked: enabled,
+              onChange: (value) => { enabled = value; paintWhere(); },
+              hint: t('Apagado, su PIN no abre ninguna caja.'),
+            }))
+          : alert(t('Se crea como usuario de la cocina sin permisos: su PIN sólo abre las cajas. Si también va a empacar, dale permisos en Empaque → Configurar.'), 'info'),
+        where,
+
+        asyncButton(person ? t('Guardar') : t('Crear cajero'), {
+          variant: 'primary', size: 'lg', block: true, icon: 'check',
+          onClick: async () => {
+            try {
+              const number = pin.value.replace(/\D/g, '');
+              const ids = everywhere ? [] : [...picked];
+              if (enabled && !everywhere && !ids.length) throw new Error(t('Escoge al menos una caja, o deja «Abre todas las cajas».'));
+              // Said before anything is written: the two halves below are two writes.
+              if (enabled) {
+                const taken = sameAsCaja({ pin: number }, ids);
+                if (taken) throw new Error(t('Ese PIN es el de {caja}. Cada persona tiene el suyo: escoge otro.', { caja: taken.name }));
+              }
+              let who = person;
+              if (!who) {
+                const can = Object.fromEntries(ABILITIES.map(({ key }) => [key, false]));
+                who = await savePacker({
+                  name: name.value, pin: number, active: true, can, lineId: '',
+                }, author(), others);
+              } else if (name.value.trim().replace(/\s+/g, ' ') !== String(who.name || '') || number !== String(who.pin || '')) {
+                // Everything else they had — what they may do in the kitchen, their libreta — stays as it is.
+                who = { ...who, ...await savePacker({
+                  id: who.id, name: name.value, pin: number, active: who.active !== false,
+                  can: abilitiesOf(who), lineId: who.lineId || '',
+                }, author(), others) };
+              }
+              await setPackerCaja(who, { enabled, cajaIds: ids }, author());
+              close(true);
+            } catch (error) { toastBad(errorText(error)); }
+          },
+        })),
+    });
+    if (done) toastOk(person ? t('Guardado') : t('Cajero creado. Ya puede abrir la caja con su PIN.'));
+  }
+
   /* --- A shift: open now, or a corte ------------------------------------------------- */
 
   function corteRow(shift) {
@@ -371,7 +533,7 @@ export function renderCajas() {
         `${formatTime(opened)}${closedAt ? ` – ${closedAt}` : ''}`,
         plural(Number(totals.payments) || 0, 'pago', 'pagos'),
         paidWords(totals.clients),
-        shift.closedBy === 'office' ? t('cerrado desde la oficina') : '',
+        shift.closedBy === 'office' ? t('cerrado desde la oficina') : (shift.closedByName || shift.openedByName || ''),
       ].filter(Boolean).join(' · '),
       end: h('div.cj-total',
         h('strong', money(Number(totals.collected) || 0)),

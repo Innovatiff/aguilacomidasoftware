@@ -209,15 +209,18 @@ export function viewSetup({ who, onPick, onCancel }) {
 
 /**
  * @param {object} params
- * @param {Function} params.check    (digits) => true | false — is this the caja's PIN — or null
- *                                   while that cannot be told yet (the computer has not heard
- *                                   from the office): what was typed is kept, and asked again
- *                                   when it can
- * @param {Function} params.length   () => how many digits the PIN has, or 0 when not known
- * @param {Function} params.onOpen   called once the right number is typed
+ * @param {Function} params.check    (digits) => whose number this is — `{ hold }`, for the
+ *                                   caja's own or a person's — false when it is nobody's, or
+ *                                   null while that cannot be told yet (the computer has not
+ *                                   heard from the office): what was typed is kept, and asked
+ *                                   again when it can. `hold` is a number that begins somebody
+ *                                   else's longer one: it waits for the ✓ key
+ * @param {Function} params.lengths  () => how many digits a number that opens it can have,
+ *                                   shortest first — `[6]`, `[4, 6]` — or `[]` when not known
+ * @param {Function} params.onOpen   (digits) — called once a right number is typed
  * @param {Function} [params.onReprint]  prints the last corte again
  */
-export function viewKeypad({ check, length, onOpen, onReprint }) {
+export function viewKeypad({ check, lengths, onOpen, onReprint }) {
   let typed = '';
   let wrong = '';
   let shake = false;
@@ -253,7 +256,8 @@ export function viewKeypad({ check, length, onOpen, onReprint }) {
     if (wait) ticker = setInterval(() => { if (alive) drawPad(); }, 1000);
     const off = !!wait || words.closed;
 
-    const slots = Math.max(length() || PIN_SHORTEST, typed.length);
+    const known = lengths();
+    const slots = Math.max(known.length ? known[known.length - 1] : PIN_SHORTEST, typed.length);
     mount(dots, Array.from({ length: slots }, (unused, i) => h(`span.cajapin__dot${i < typed.length ? '.is-on' : ''}`)));
     dots.classList.toggle('is-wrong', shake);
 
@@ -274,10 +278,11 @@ export function viewKeypad({ check, length, onOpen, onReprint }) {
   }
 
   function success() {
+    const digits = typed;
     setPinMisses(null);
     typed = '';
     wrong = '';
-    onOpen();
+    onOpen(digits);
   }
 
   function miss() {
@@ -302,14 +307,22 @@ export function viewKeypad({ check, length, onOpen, onReprint }) {
 
   /**
    * Tries by itself the moment the number could be whole: nobody should have
-   * to look for a tick. With the length not known yet it opens as soon as
-   * what is typed is right, and only calls it wrong when asked to or when it
-   * cannot grow.
+   * to look for a tick.
+   *
+   * A caja's own number and each person's can be of different lengths. At
+   * the longest of them what was typed is either a number or wrong. Before
+   * that, at a length some number has, it opens if it is one — unless that
+   * number begins somebody else's longer one, which waits for the tick. With
+   * the lengths not known yet it opens as soon as what is typed is right, and
+   * only calls it wrong when asked to or when it cannot grow.
    */
   function tryNow() {
-    const whole = length();
-    if (whole ? typed.length >= whole : typed.length >= PIN_LONGEST) attempt();
-    else if (!whole && typed.length >= PIN_SHORTEST && check(typed) === true) success();
+    const known = lengths();
+    const longest = known.length ? known[known.length - 1] : PIN_LONGEST;
+    if (typed.length >= longest) { attempt(); return; }
+    if (typed.length < PIN_SHORTEST || (known.length && !known.includes(typed.length))) return;
+    const answer = check(typed);
+    if (answer && !answer.hold) success();
   }
 
   function press(digit) {
@@ -369,8 +382,10 @@ export function viewKeypad({ check, length, onOpen, onReprint }) {
       drawSide();
       drawPad();
       // Something changed — the office's word may have arrived: a number
-      // typed before it could be checked is checked now.
-      if (pending || typed.length >= PIN_SHORTEST) tryNow();
+      // typed before it could be checked is checked now. One somebody had
+      // already pressed the tick on is tried as that: right or wrong.
+      if (pending) attempt();
+      else if (typed.length >= PIN_SHORTEST) tryNow();
     },
     close() {
       alive = false;

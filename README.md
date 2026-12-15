@@ -2442,6 +2442,124 @@ no arreglos:
 - El reloj de una página de prueba se mueve con `open(site, { clock: {
   weekday: 0, hour: 22 } })`; sólo se mueve el de la página, no el de la base.
 
+### Versión 96: cada quien abre la caja con su propio PIN
+
+La pregunta fue doble: que se pueda **registrar a los empleados con un PIN de
+seis dígitos**, y que se puedan **preparar las tres computadoras** —entrar en
+cada una con la cuenta de la oficina y tocar «Caja 1», «Caja 2» o «Caja
+Rápida».
+
+Lo segundo ya funcionaba, y ahora tiene su propia prueba, con esos tres
+nombres y PIN de seis números (`tests/e2e/tres-cajas.e2e.mjs`): tres
+computadoras distintas, la misma cuenta de la oficina en las tres, cada una
+queda como su caja y no como otra, abre con sus seis dígitos, cobra, se
+bloquea, se apaga y se prende, y cierra con su corte.
+
+Lo primero no existía. Una caja tenía **un** PIN, el suyo, y quien la
+trabajara lo usaba: el corte decía «Caja 1» y nada de quién. Ahora:
+
+**En la oficina, Cajas → Cajeros.** Se registra a cada persona una vez, con
+su nombre y su PIN (de 4 a 8 números; seis, si así los quieren). Por omisión
+abre todas las cajas; se le pueden dejar sólo algunas.
+
+```
+Cajeros · 3                                   [ Nuevo cajero ]
+  Ana Gómez      Abre todas las cajas · PIN de 6 números
+  Luis Rápido    Abre Caja Rápida · PIN de 6 números
+  María Pérez    Abre todas las cajas · PIN de 6 números
+```
+
+**En la caja.** El teclado acepta el PIN de cualquiera de ellos, y el de la
+caja como antes. Con el de una persona, el mostrador dice quién está
+(«María Pérez · Caja 1») y con ese nombre queda lo que haga:
+
+- el **recibo** («ATENDIO: María Pérez · Caja 1»), el historial de pagos del
+  cliente, Reportes y Movimientos;
+- el **turno**: quién lo abrió, quién volvió de cada descanso, quién lo cerró;
+- el **corte impreso**: «ABRIO EL TURNO: …», «CERRO EL TURNO: …», y si hubo
+  alguien más en medio, «EN LA CAJA: …»;
+- en la oficina, la tarjeta de la caja («Abierto desde las 9:02 · María
+  Pérez») y la lista de cortes.
+
+Un descanso lo puede cubrir otra persona: una bloquea, la otra escribe su
+PIN, y desde ahí lo que se cobra va a su nombre, en el mismo turno y el mismo
+cajón.
+
+**Son las mismas personas de la cocina.** Un cajero es un usuario de Empaque
+→ Configurar, con un interruptor más (`packers/{id}.caja`): una persona, un
+PIN, en todo. Quien se crea desde Cajas nace sin permisos de cocina —su PIN
+sólo abre las cajas—, y a quien ya empaca o entrega se le puede dar la caja
+con un toque. Cambiarle el nombre o el PIN en cualquiera de las dos pantallas
+llega a las cajas; borrarlo o desactivarlo, también.
+
+**Cuándo vale un cambio.** Un PIN nuevo, o quitar a alguien, vale desde la
+próxima vez que la caja pide el PIN: no le cierra el mostrador a quien está
+cobrando en ese momento. Para cortar en el acto está lo de siempre: apagar la
+caja (se bloquea sola y dice por qué) o cerrar su turno desde la oficina.
+
+**La computadora nunca tiene los PIN.** Como ya pasaba con el de la caja,
+recibe una revoltura de cada uno, atada a *esa* caja (`people` en
+`cajaKeys/{id}`): los mismos seis dígitos son otra cosa en Caja 2. Una
+computadora no puede leer a los usuarios, ni agregarse a alguien, ni tocar su
+propia llave — eso ya lo decían las reglas, y **no hay reglas nuevas que
+publicar**.
+
+**Números de distinto largo.** El teclado entra en cuanto lo tecleado es un
+PIN. Si el de la caja es de cuatro y el de alguien de seis que empieza igual,
+el de cuatro espera la palomita (✓) y el de seis entra en su sexto dígito
+(`hold`). Lo que no se acepta es el mismo número para una caja y una persona.
+
+**La oficina mantiene avisadas a las computadoras.** Una computadora conoce
+a cada persona por la revoltura de su número y no puede leer a los usuarios:
+hay que decirle cuando alguien cambia. Mientras haya un panel abierto —en
+cualquier pantalla, no sólo en Cajas—, compara lo que cada computadora tiene
+con lo que debería tener y lo corrige solo, lo haya cambiado quien lo haya
+cambiado. Importa sobre todo estos días: un panel que se quedó abierto desde
+antes de esta versión no sabe nada de cajeros, y si desde ahí se edita una
+caja, escribe su llave como siempre y la deja sin gente. El siguiente panel
+al día la repone en menos de un segundo.
+
+Como escribe solo, tiene freno: a una misma computadora le dice lo mismo dos
+veces a lo más en cinco minutos. Si dos ventanas llegaran a deshacerse una a
+la otra, serían unas escrituras de vez en cuando, no una pelea a la velocidad
+de la red sobre una base de datos con cuota diaria. Algo *distinto* —otro
+cambio de PIN— se dice en el acto.
+
+Y tres cosas que salieron al probarlo:
+
+- **El teclado de la cocina seguía a los cajeros.** Los cajeros se guardan
+  con los usuarios de la cocina —es la única lista de gente con PIN—, y el
+  teclado de Empaque espera tantos dígitos como el PIN más largo de la lista:
+  con cajeros de seis, dibujaba seis puntos y un número de cuatro mal
+  tecleado se quedaba esperando dos más antes de decir que no era de nadie.
+  Ahora cuenta sólo a quien tiene algo que hacer en la cocina
+  (`kitchenPinLength`): cuatro puntos, como siempre. El día que a un cajero
+  se le dé un permiso de cocina, sus seis dígitos cuentan.
+- Si quien cubre un descanso tecleaba su PIN antes de que la base de datos
+  le devolviera a esa ventana su propio bloqueo —sólo una máquina teclea tan
+  rápido—, el turno quedaba con dos líneas de «volvió». Ya no.
+- El paso 4 de «La app» decía que la caja se abre «con el PIN de la caja»;
+  dice que con ése o con el de cada persona.
+
+#### Para quien mantiene
+
+- `js/lib/caja.js`: `cashiersFor` (a quién se le dice a cada computadora),
+  `whoOpens` (de quién es el número tecleado), `pinLengths`, `cashiersMark`
+  (para comparar dos listas), `cashiersDue` y `noteSaid` (el freno).
+- `js/data/cajas.js`: `setPackerCaja`, `cashiersBehind` (qué computadoras no
+  tienen lo que deberían: se compara contra las llaves mismas, no contra una
+  nota de lo último enviado), `publishCashiers` (escribe sólo `people` y
+  `hold`, y sólo en las que van atrás) y `startCashierPublisher`, que
+  `js/app.js` arranca con el panel, junto al publicador de cargas de
+  Entregas. `saveCaja` escribe la llave entera, con su gente.
+- El publicador sólo actúa sobre lo que dice el servidor, nunca sobre lo que
+  la computadora recuerda (`fromCache`): con una lista vieja repondría un
+  PIN viejo durante el instante que tarda en llegar la buena.
+- `js/data/packing.js` no cambió: es parte de la app de Entregas y no carga
+  nada de las cajas.
+- 410 comprobaciones de reglas (4 nuevas, sin cambiar las reglas), 11 pruebas
+  de unidad nuevas, y `tres-cajas.e2e.mjs` (139 comprobaciones).
+
 ---
 
 ## Cómo está organizado
@@ -2802,6 +2920,13 @@ cajas/{id}                       -- una caja de la tienda, como la lleva la ofic
 cajaKeys/{id}                    -- lo que se le da a la computadora de esa caja
   name, active, autoLock, askFloat, askCount, can
   check (sha256 de su PIN), len  -- el PIN mismo se queda en `cajas`
+  hold                           -- su PIN empieza el de alguien: espera la ✓
+  people [{ id, name, check, len, hold? }]
+                                 -- quién la abre con su propio PIN: una
+                                 -- revoltura de cada uno para esta caja
+
+packers/{id}.caja                -- esa persona, en las cajas
+  enabled, cajaIds []            -- sin cajas nombradas: todas
 
 cajaAccounts/{correo}            -- qué cuentas son cajas, y cuál
   email, cajaId, cajaName, addedByName, addedAt
@@ -2809,8 +2934,10 @@ cajaAccounts/{correo}            -- qué cuentas son cajas, y cuál
 cajaShifts/{id}                  -- un turno de una caja
   cajaId, cajaName, day, status ('open' | 'closed')
   openedAt, openedMs, float      -- el fondo, o null si no se pregunta
+  openedByName, openedById       -- quién lo abrió, si fue con su propio PIN
   lockedMs                       -- mientras está bloqueada
-  log [{ k, what, who, ms }]     -- lo que se hizo: abrir, bloquear, cada acción
+  log [{ k, what, who, ms, by? }] -- lo que se hizo: abrir, bloquear, cada
+                                 -- acción; `by` es quién estaba en la caja
   closedAt, closedMs, closedBy ('caja' | 'office'), closedByName
   counted                        -- el efectivo contado, o null
   totals { collected, cash, other, payments, clients, cancelled,
@@ -2892,7 +3019,7 @@ npm install      # sólo la primera vez
 npm test
 ```
 
-406 pruebas cubren lo que cada quien puede y no puede hacer: que un cliente no
+410 pruebas cubren lo que cada quien puede y no puede hacer: que un cliente no
 alcance a otro —ni siquiera al de su misma ubicación—, que no pueda tocar sus
 facturas, la lista de precios ni las condiciones de su rancho, que nadie se
 agregue solo a `staff` ni reapunte su correo, que un recibo no se pueda editar
@@ -2905,6 +3032,7 @@ haga el trabajo del mostrador y nada más. Ver `tests/rules/README.md`.
 ```sh
 node --test tests/unit/*.test.mjs        # la aritmética de las rutas, el camino aprendido, el proveedor de mapas, el PIN, la lista del service worker, la descripción del mapa que gira, las cajas y la cuenta de un turno, lo que sigue en la semana y las casas de una libreta
 tests/e2e/run.sh caja.e2e.mjs            # las cajas, de punta a punta: la oficina las registra, una computadora se activa, PIN, cobrar, historial, bloqueo, corte
+tests/e2e/run.sh tres-cajas.e2e.mjs      # tres cajas en tres computadoras, y cada persona con su PIN de seis dígitos
 tests/e2e/run.sh entregas.e2e.mjs        # la app de entregas, de punta a punta
 tests/e2e/run.sh descanso.e2e.mjs        # un día sin entregas: domingo, un sábado en que sale una sola libreta, lunes antes de abrir la cocina
 tests/e2e/run.sh mapas.e2e.mjs           # la clave de Esri: satélite, caminos y mejor orden por carretera

@@ -315,8 +315,11 @@ export function renderQuick() {
   /**
    * The caja's name on the bar, and the way to lock it for a break: the
    * keypad comes down over everything and the shift stays open behind it.
+   * With somebody at it who typed a number of their own, theirs is the name,
+   * and the caja's goes under it.
    */
   function cajaButton() {
+    const person = station.who?.name || '';
     return h('button.pos__exit.pos__exit--who', {
       type: 'button',
       'aria-label': t('Bloquear la caja'),
@@ -324,8 +327,8 @@ export function renderQuick() {
     },
     icon('lock'),
     h('span.pos__me',
-      h('strong', station.name || t('Caja')),
-      h('em', t('Bloquear'))));
+      h('strong', person || station.name || t('Caja')),
+      h('em', person ? `${station.name || t('Caja')} · ${t('Bloquear')}` : t('Bloquear'))));
   }
 
   function unmountPos() {

@@ -45,7 +45,10 @@ export function differenceWords(report) {
  *   out while somebody is still to count it, so the count is theirs
  */
 export function shiftFigures(report, { drawer = true } = {}) {
+  const people = report.cashiers || [];
   return [
+    // Who was at the counter, when they came to it with a number of their own.
+    people.length ? [t('En la caja'), people.join(', ')] : null,
     [t('Cobrado'), money(report.collected), { total: true }],
     ...report.byMethod.map((one) => [
       `${paymentMethodMeta(one.method).label} · ${plural(one.count, 'pago', 'pagos')}`, money(one.amount),

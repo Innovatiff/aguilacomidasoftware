@@ -38,13 +38,14 @@ import { t } from '../lib/i18n.js';
  * @param {Function} params.takings   () => its receipts, as the screen has them
  * @param {Function} params.loaded    () => whether those receipts have arrived
  * @param {Function} params.business  () => the header of the store's slips
+ * @param {Function} [params.who]     () => `{ id, name }` of whoever is at the counter with their own number, or null
  * @param {boolean} [params.stale]    a shift left open on another day
  * @param {Function} [params.onWritten]  (closed) — the moment the shift is closed in the database
  * @param {Function} params.onClosed  (closed, report) — once the last screen is left
  * @param {Function} params.onCancel  walked out without closing
  */
 export function runClose({
-  caja, shift, takings, loaded, business, stale = false, onWritten, onClosed, onCancel,
+  caja, shift, takings, loaded, business, who = () => null, stale = false, onWritten, onClosed, onCancel,
 }) {
   const report = () => shiftReport(shift(), takings());
   let outcome = null;
@@ -110,6 +111,7 @@ export function runClose({
           next: t('Cerrar turno e imprimir'),
           build: (st) => posSummary([
             [t('Caja'), caja.name],
+            who()?.name ? [t('Cierra'), who().name] : null,
             [t('Cobrado'), money(now.collected)],
             [t('Pagos'), String(now.payments)],
             [t('Clientes que pagaron'), String(now.clients), { total: true }],
@@ -120,7 +122,7 @@ export function runClose({
     },
     commit: async (st) => {
       const receipts = takings();
-      const closed = await closeShift(shift(), receipts, caja.askCount ? st.counted : null);
+      const closed = await closeShift(shift(), receipts, caja.askCount ? st.counted : null, who());
       const final = shiftReport(closed, receipts);
       outcome = { closed, report: final };
       try { onWritten?.(closed); } catch { /* the closing itself is done */ }
