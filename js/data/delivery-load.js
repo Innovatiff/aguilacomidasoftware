@@ -43,8 +43,9 @@ import {
   watchDay, publishLoad, watchAhead, publishAhead,
 } from './delivery.js';
 import {
-  stopLoads, sameLoad, sameNotes, loadsAhead, sameAhead,
+  stopLoads, sameLoad, sameNotes, loadsAhead, sameAhead, sameUnplaced,
 } from '../lib/route.js';
+import { unplacedOn } from '../lib/packing.js';
 
 /** A burst of changes — a set of El Programador, a farm moved — is one write. */
 const WAIT = 4000;
@@ -119,6 +120,11 @@ export function startLoadPublisher(by = () => '') {
     for (const line of lines) if (!days.has(line.id)) listen(line.id);
 
     const clients = activeClients();
+    // Who has food today and is in no libreta: packed by nobody, on no van's
+    // list. The kitchen's own screens say it; told to the vans too, with each
+    // libreta's count, it is said once more before anybody drives off.
+    let adrift = [];
+    try { adrift = unplacedOn({ lines, farms: store.farms, clients, day }); } catch (error) { console.error(error); }
     for (const line of lines) {
       const entry = days.get(line.id);
       // Not until what is published is known: writing blind would write on
@@ -140,10 +146,11 @@ export function startLoadPublisher(by = () => '') {
       if (had && typeof had === 'object' && sameLoad(count.load, had)
         // A note written at the counter at ten reaches the van at ten.
         && sameNotes(count.notes, entry.doc.notes)
+        && sameUnplaced(adrift, entry.doc.unplaced)
         && (entry.doc.lineName || '') === (line.name || '')) continue;
 
       busy.add(line.id);
-      publishLoad(day, line, count, by() || '')
+      publishLoad(day, line, { ...count, unplaced: adrift }, by() || '')
         .then(() => { busy.delete(line.id); }, (error) => {
           busy.delete(line.id);
           if (refused(error)) giveUp(); else again();

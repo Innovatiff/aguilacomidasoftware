@@ -269,7 +269,7 @@ export async function open(site, {
   const SHIMS = shims(reach(worker));
   // The pretend map provider: every question put to it, and two ways to make it misbehave.
   const esri = [];
-  const provider = { down: false, lost: [] };
+  const provider = { down: false, lost: [], cut: [] };
   // The pretend street service of the map that turns: what was asked of it, and ways to make it misbehave.
   const ofm = [];
   const streets = { down: vector === 'down', squaresDown: false, squaresHang: false, folder: PLANET };
@@ -298,10 +298,17 @@ export async function open(site, {
       if (url.hostname === 'route-api.arcgis.com' && url.pathname.endsWith('/Route_World/solve')) {
         const form = new URLSearchParams(route.request().postData() || url.search);
         let stops = 0;
-        try { stops = JSON.parse(form.get('stops')).features.length; } catch { /* asked wrong */ }
-        esri.push({ kind: 'route', token: form.get('token') || '', stops, best: form.get('findBestSequence'), referer });
+        let from = null;      // where the drive asked about starts: [lat, lng]
+        try {
+          const places = JSON.parse(form.get('stops')).features;
+          stops = places.length;
+          from = [places[0].geometry.y, places[0].geometry.x];
+        } catch { /* asked wrong */ }
+        esri.push({
+          kind: 'route', token: form.get('token') || '', stops, best: form.get('findBestSequence'), referer, from,
+        });
         if (provider.down) return route.abort('failed');
-        return json(fakeSolve(form, { lost: provider.lost }));
+        return json(fakeSolve(form, { lost: provider.lost, cut: provider.cut }));
       }
       if (url.hostname === 'ibasemaps-api.arcgis.com') {
         const token = url.searchParams.get('token') || '';

@@ -183,6 +183,10 @@ test('a refusal is told apart: a key that is not theirs, a key that may not, and
   assert.equal(esriProblem(fakeAbout(MAPS_ONLY_KEY)), null);
   assert.equal(esriProblem({ error: { code: 400, message: 'Unable to complete operation.', details: ['No solution found.'] } }).kind, 'noroute');
   assert.equal(esriProblem({ error: { code: 500, message: 'Error performing solve' } }).kind, 'other');
+  // «No solution» is no road under whatever number it arrives — and a full allowance is still a refusal.
+  assert.equal(esriProblem({ error: { code: 500, message: 'Error performing solve', details: ['No solution found. No route from location 12 to location 13.'] } }).kind, 'noroute');
+  assert.equal(esriProblem({ error: { code: 400, message: 'Unable to complete operation.', details: ['Location "7" in "Stops" is unlocated.'] } }).kind, 'noroute');
+  assert.equal(esriProblem({ error: { code: 403, message: 'Quota exceeded: no solution until next month' } }).kind, 'refused');
   assert.equal(esriProblem(fakeSolve(routeForm([KITCHEN, A], GOOD_KEY))), null);
   // What was seen from their own servers, asked with no key at all:
   assert.deepEqual(esriProblem({ error: { code: 499, details: [], message: 'Token Required' } }),

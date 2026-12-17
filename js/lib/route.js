@@ -328,17 +328,26 @@ export function sameAhead(a, b) {
  * not published its count yet — three different things for a driver: carry
  * this, skip this, and "ask, the list is not in".
  *
- * A stop the kitchen packed for that the route does not know — people whose
- * location was removed — is added at the end rather than left off: its bags
- * are in the van either way.
+ * A stop the kitchen packed for that the route does not know is added rather
+ * than left off: its bags are in the van either way. There are two of these.
+ * People whose location was removed. And — the one that matters on a phone —
+ * the people of a farm who are in none of its locations, or of a farm that
+ * has no locations at all («Sin ubicación»): a phone cannot read who eats
+ * where, so it only learns that such a stop exists from this count.
+ *
+ * It goes where it is driven, not last: where the route's order names it,
+ * when somebody put it there; else right after the last stop of its own farm
+ * — the van is at that gate anyway; and only with nothing of its farm on the
+ * route, at the end. Forty stops later is how a house is driven past.
  *
  * @param {object}   input
  * @param {object[]} input.stops  the route's stops, as `routeStops` gives them
  * @param {object}   [input.day]  `deliveryDays/{day}_{lineId}`, or null
  * @param {object[]} [input.farms]
+ * @param {string[]} [input.order]  the route's own order (`route.order`), when it has one
  * @returns {{ stops: object[], counted: boolean, day: object|null }}
  */
-export function dayView({ stops = [], day = null, farms = [] }) {
+export function dayView({ stops = [], day = null, farms = [], order = null }) {
   const load = day?.load && typeof day.load === 'object' ? day.load : null;
   const done = day?.done && typeof day.done === 'object' ? day.done : {};
   const notes = day?.notes && typeof day.notes === 'object' ? day.notes : {};
@@ -352,6 +361,7 @@ export function dayView({ stops = [], day = null, farms = [] }) {
   }));
   if (load) {
     const known = new Set(out.map((stop) => stop.key));
+    const turn = new Map((Array.isArray(order) ? order : []).map((key, at) => [key, at]));
     for (const key of Object.keys(load)) {
       if (known.has(key)) continue;
       const cut = key.indexOf(':');
@@ -359,14 +369,46 @@ export function dayView({ stops = [], day = null, farms = [] }) {
       if (!farm) continue;
       const placeId = cut === -1 ? '' : key.slice(cut + 1);
       const place = (farm.locations || []).find((one) => one.id === placeId) || { id: placeId, name: '' };
-      out.push({
+      const stop = {
         key, farm, place, point: pointOf(farm, placeId), extra: false, isNew: false,
         load: load[key], done: done[key] || null, office: office(key),
-      });
+      };
+      // After which stop it is driven; -1 for "nothing says".
+      let after = -1;
+      let at = out.length;
+      const mine = turn.get(key);
+      if (mine !== undefined) {
+        out.forEach((other, i) => { if (turn.has(other.key) && turn.get(other.key) < mine) after = i; });
+        // Named before every stop there is: first of the ones the order names.
+        if (after === -1) at = Math.max(0, out.findIndex((other) => turn.has(other.key)));
+      } else {
+        out.forEach((other, i) => { if (other.farm?.id === farm.id) after = i; });
+      }
+      out.splice(after === -1 ? at : after + 1, 0, stop);
+      known.add(key);
     }
   }
   return { stops: out, counted: !!load, day };
 }
+
+/**
+ * The people with food today whom no van carries, as the kitchen's count says
+ * it (`unplacedOn` in js/lib/packing.js): `[{ farm, place, people }]`, read
+ * carefully — it is shown as it comes.
+ */
+export function unplacedOf(day) {
+  return (Array.isArray(day?.unplaced) ? day.unplaced : [])
+    .filter((one) => one && typeof one === 'object' && Number(one.people) > 0)
+    .map((one) => ({
+      farm: String(one.farm || '').slice(0, 80), place: String(one.place || '').slice(0, 80), people: Math.round(Number(one.people)),
+    }));
+}
+
+/** Whether two such lists say the same thing. */
+export const sameUnplaced = (a, b) => {
+  const words = (list) => JSON.stringify(unplacedOf({ unplaced: list }).map((one) => [one.farm, one.place, one.people]).sort());
+  return words(a) === words(b);
+};
 
 /** The stops that carry something today (all of them while the kitchen has not counted). */
 export const carrying = (stops) => (stops || []).filter((stop) => stop.load !== null);

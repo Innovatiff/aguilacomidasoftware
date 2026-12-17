@@ -1643,7 +1643,9 @@ Leído en sus propias páginas y en su contrato (diciembre de 2026):
   es un recorrido completo, tenga las paradas que tenga), unas cuantas por
   cada «Buscar el mejor orden», y los cuadros de satélite que alguien mira.
   Hay además un tope propio de 40 preguntas por aparato por día, para que ni
-  un error de esta app pueda gastarse la cuota.
+  un error de esta app pueda gastarse la cuota. (Desde la versión 97 el tope
+  es de 60, y a la ruta del día se suman unas pocas preguntas más cuando un
+  tramo no tiene camino o la camioneta va por otro lado: ver esa versión.)
 - **Nunca** se usan sus servicios de «mejor orden» ni su tabla de distancias:
   no tienen cuota gratis y sólo funcionan con el modo de pago encendido. Cada
   pregunta sale con `findBestSequence=false`, y la clave se crea sin ese
@@ -1667,7 +1669,9 @@ en un mensaje ni en el código— y **Probar y guardar** dice qué quedó listo.
 
 - Se le piden cuadros de la imagen de satélite, y «el camino por estos
   puntos, en este orden»: las **coordenadas** de la cocina y de las paradas.
-  Ni nombres de farmas, ni personas, ni pedidos.
+  Ni nombres de farmas, ni personas, ni pedidos. (Desde la versión 97,
+  también la posición de la camioneta cuando se pide el camino desde donde
+  está; ese camino no se guarda en ningún lado.)
 - Su contrato dice que lo que devuelve una pregunta es para quien la hizo.
   Por eso un camino pedido a Esri se queda **en el teléfono que lo pidió**
   (unos 60 días) y nunca se escribe en la base de datos para los demás; cada
@@ -2562,6 +2566,156 @@ Y tres cosas que salieron al probarlo:
 
 ---
 
+### Versión 97: el camino a cada parada, y ninguna parada fuera de la lista
+
+Dos cosas pidió la oficina, con dos fotos de *Entregar*: que una parada «no
+tiene una forma exacta de llegar» —una línea recta punteada donde las demás
+tienen su camino, con sus vueltas—, y estar seguros de que **ninguna
+dirección se queda fuera** de la lista de entrega, tenga o no su punto
+guardado.
+
+#### El tramo punteado
+
+Una línea punteada en el mapa quiere decir «para este tramo no tengo camino»:
+ninguna camioneta lo ha recorrido y el proveedor de mapas (Esri) no dio uno.
+Con la clave puesta eso debería pasar casi nunca, y pasaba por tres razones
+que ya no dejan el tramo así:
+
+- **Un lugar al que su mapa no llega tumbaba el día entero.** El recorrido
+  del día se pregunta completo, en una sola pregunta. Si entre dos paradas
+  seguidas su mapa no encuentra por dónde pasar, Esri no contesta «falta ese
+  tramo»: contesta «sin solución» **para todo el recorrido**. Cuarenta
+  paradas sin camino por una. Ahora el recorrido se pregunta hasta que cada
+  tramo tiene su camino o se preguntó por él solo (`askDrive`): completo;
+  si no contestan, sus dos mitades, y las de ésas, hasta que el tramo sin
+  camino queda solo y todos los demás tienen el suyo. En un día de cuarenta
+  paradas son unas doce preguntas, una sola vez.
+- **Un hueco en una respuesta que sí llegó** (un lugar que no pudieron poner
+  sobre ninguna calle) se daba por perdido ese día. Ahora cada hueco se
+  pregunta solo, una vez.
+- **La camioneta no estaba sobre el camino que se le mostró**: salió de otro
+  lado que no es la cocina, tomó otra calle, o se escogió una parada fuera de
+  su turno. Ahí el mapa ponía puntos en línea recta desde la camioneta y la
+  distancia con «≈». Ahora **pide el camino desde donde está la camioneta**
+  hasta la parada en turno, lo dibuja como el camino a seguir y da los
+  kilómetros y minutos por él. Mientras la camioneta siga ese camino no se
+  vuelve a preguntar.
+
+Lo que **no tiene camino de verdad** —Esri lo dijo preguntado por ese tramo
+solo— queda anotado en el teléfono (el tramo, y el lugar cuando es el lugar
+el que no tiene por dónde) y no se vuelve a preguntar en tres días: ni
+mañana en la mañana, ni desde otra parada. Ese tramo sigue saliendo punteado
+hasta que una camioneta lo recorre; desde entonces su camino es el que
+recorrió, como siempre. Y ya no sale punteado sin explicación: cuando esa
+parada está en turno, la pantalla lo dice —«El mapa no tiene camino hasta
+esta parada: la línea punteada es sólo una guía recta. Usa el botón de mapas;
+cuando una camioneta lo recorra, queda guardado.»— y el botón **Mapas** de la
+parada lleva con voz.
+
+Para que nada de esto pueda gastarse la cuota gratis:
+
+- El camino desde la camioneta se pide sólo con clave, con señal y con una
+  lectura confiable del GPS; no a menos de 200 m de la parada; **a lo más una
+  vez por minuto**, seis veces por parada, y nunca con las últimas diez
+  preguntas del día, que son para el recorrido.
+- Si Esri rechaza la clave, no hay señal o se llegó al tope del día, **no se
+  le pregunta nada** —ni el recorrido ni el camino desde la camioneta—
+  durante cinco minutos; si vuelve a pasar, quince; luego cuarenta y cinco, y
+  una hora.
+- El tope propio sube de 40 a **60 preguntas por aparato por día**. Dos
+  teléfonos en ese tope todos los días del mes son menos de 4 000 rutas; la
+  cuota gratis es de 20 000.
+
+**Qué se le envía a Esri, desde esta versión:** además de las coordenadas de
+la cocina y de las paradas, **la posición de la camioneta** en el momento en
+que se pide el camino desde ella. Sigue sin enviarse ningún nombre, persona
+ni pedido. Ese camino no se guarda: ni en la base de datos ni en el teléfono
+(mañana la camioneta estará en otro lado).
+
+Lo que dicen sus condiciones, releídas para esto (diciembre de 2026): las
+de ArcGIS Location Platform permiten la «guía de navegación en tiempo real»
+salvo dentro de los sistemas del vehículo y en apps cuyo fin es dar
+navegación al público (*Product-Specific Terms of Use*, nota 5), y permiten
+guardar lo que devuelve el servicio de rutas para uso interno (*ArcGIS
+Location Platform Agreement*, 3.1.d.6.D). Una app de reparto propia de la
+cocina no es ninguna de las dos excepciones.
+
+**Lo que no se pudo ver desde aquí.** Cuál de las tres razones era la de la
+foto: no hay forma de ver desde el código lo que Esri le contestó a ese
+teléfono. Las tres están probadas contra un proveedor simulado que contesta
+como dice su documentación; con la clave de verdad, lo que hay que mirar es
+que el tramo entre las paradas 11 y 12 salga con su camino, y que al abrir
+*Entregar* lejos de la cocina la línea a la primera parada sea continua.
+
+#### Ninguna parada fuera de la lista
+
+Una parada está en la lista de *Entregar* **porque ahí come alguien hoy**
+—lo cuenta la cocina, de la misma lista con la que empaca—, no porque tenga
+su punto. Eso ya era así y ahora tiene su prueba. Lo que se encontró
+revisándolo, y cambió:
+
+- **Gente sin ubicación dentro de su farma, y farmas sin ninguna
+  ubicación.** El teléfono no puede leer clientes: de que en «Rancho Solo»
+  come alguien sólo se entera por el conteo de la cocina. Esa parada sí
+  salía, pero **al final de la lista**, aunque su farma estuviera en la
+  parada 5: cuarenta paradas después es como se pasa de largo una casa.
+  Ahora va donde se recorre: junto a las demás paradas de su farma (o donde
+  la ponga el orden de la ruta), y sólo al final si nada de su farma está en
+  la ruta.
+- **El mapa no decía que le faltaban paradas.** Una parada sin punto no se
+  puede dibujar. Ahora el mapa lo dice arriba a la izquierda —**«3 paradas
+  sin punto»**— y al tocarlo abre la lista. La pantalla de inicio lo dice
+  antes de salir («3 paradas de hoy no tienen punto: están en la lista, no en
+  el mapa») y las marca en «Hoy, en este orden». Cuando a una le toca su
+  turno, la pantalla lo dice y ofrece **Guardar ubicación**: quien llega
+  guarda el punto, también el de una farma sin ubicaciones.
+- **Una libreta cuyas paradas sólo conoce el conteo** (puras farmas sin
+  ubicaciones) tenía el botón *Entregar* apagado. Ya no.
+- **Una ubicación con pedido que no está en ninguna libreta** no la empaca
+  nadie ni va en ninguna camioneta. La cocina ya lo avisaba en rojo (Avisos,
+  Empaque). Ahora viaja también con el conteo del día (`unplaced`: el nombre
+  de la farma, el de la ubicación y cuántas personas; ningún nombre de
+  persona) y los teléfonos lo dicen en el inicio y en la lista: «1 ubicación
+  con pedido hoy no está en ninguna libreta — Los Pinos · Casa 1 (1 persona).
+  Ninguna camioneta lo lleva. Avisa a la cocina antes de salir.»
+
+Lo que sigue igual, y conviene saber: **antes de que la cocina publique el
+conteo del día** (lo hace sola cualquier computadora del equipo que esté
+abierta, la de empaque incluida) el teléfono muestra la ruta completa y dice
+que el conteo no ha llegado; las paradas «sin ubicación» no puede conocerlas
+hasta entonces. Y *Ver la ruta* y *Armar la ruta* no cambiaron.
+
+**No hay reglas nuevas que publicar.**
+
+#### Para quien mantiene
+
+- `js/data/map-provider.js`: `askRoute` es **una** pregunta (con `kept:
+  false` no guarda nada); `askDrive` es el recorrido hasta dejarlo completo.
+  Lo que no tiene camino se guarda en `aguila.roads.none` (`pairs` y `lost`,
+  cada uno con hasta cuándo vale): 72 horas para «no hay camino», 6 para una
+  respuesta que no fue ni camino ni razón. Un lugar se da por inalcanzable
+  sólo cuando falla contra otro al que sí llega algún camino guardado.
+  `roadTried` contesta por el tramo y por sus dos lugares.
+- `js/lib/esri.js`: «No solution found» es `noroute` venga con el número que
+  venga.
+- `js/data/roads.js`: `measureDrives` usa `askDrive`: «Buscar el mejor
+  orden» con una parada inalcanzable mide todo lo demás y dice «con tramos
+  estimados», en vez de quedarse sin medir nada.
+- `js/entregas/views/deliver.js`: `askRoads` (el recorrido, con espera que
+  crece), `wantHere` y `roadTo(...).fromHere` (el camino desde la
+  camioneta), y el aviso `ent-nav__unpinned`.
+- `js/lib/route.js`: `dayView` recibe el orden de la ruta y coloca las
+  paradas que sólo conoce el conteo; `unplacedOf`, `sameUnplaced`.
+  `js/lib/packing.js`: `unplacedOn`.
+- `tests/esri-fake.mjs` sabe contestar «sin solución» para un recorrido
+  entero (`cut`) y «Error performing solve» (`broken`).
+- 159 pruebas de unidad (10 nuevas) y `tests/e2e/caminos.e2e.mjs` (48
+  comprobaciones): la cocina cuenta a todos, una parada inalcanzable no les
+  cuesta el camino a las demás, el camino desde la camioneta, y las siete
+  paradas del día —tres sin punto— entregadas una por una.
+
+---
+
 ## Cómo está organizado
 
 ```
@@ -2902,6 +3056,9 @@ deliveryDays/{día}_{lineId}      -- la entrega de una libreta en un día
                                  -- lo que contó la cocina (la escribe el panel)
   notes { parada: [{ name, text, today }] }
                                  -- la nota de la oficina de quien come ahí hoy
+  unplaced [{ farm, place, people }]
+                                 -- quién tiene pedido hoy y no está en ninguna
+                                 -- libreta: nombres de lugares y un número
   courier { name, packerId }, startedAt, finishedAt
   done { parada: { at, by, lat, lng, acc } }   -- lo que hizo el teléfono
 
@@ -3036,6 +3193,7 @@ tests/e2e/run.sh tres-cajas.e2e.mjs      # tres cajas en tres computadoras, y ca
 tests/e2e/run.sh entregas.e2e.mjs        # la app de entregas, de punta a punta
 tests/e2e/run.sh descanso.e2e.mjs        # un día sin entregas: domingo, un sábado en que sale una sola libreta, lunes antes de abrir la cocina
 tests/e2e/run.sh mapas.e2e.mjs           # la clave de Esri: satélite, caminos y mejor orden por carretera
+tests/e2e/run.sh caminos.e2e.mjs         # el camino a cada parada aunque a una no llegue el mapa, el camino desde la camioneta, y ninguna parada fuera de la lista
 tests/e2e/run.sh gira.e2e.mjs            # el mapa que gira: cuándo se usa, hacia dónde mira, y cuándo entra el de antes
 tests/e2e/run.sh panel.e2e.mjs           # Entregas desde el panel
 tests/e2e/run.sh oldrules.e2e.mjs        # con las reglas anteriores todavía publicadas

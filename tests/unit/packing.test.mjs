@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 
 const {
   normalizePacking, arrangeLine, keepAdopted, orderedPlaces, freePlaces, placementProblems,
-  packingSequence, packingLineOf, duplicatePins, packerByPin, pinTakenBy, kitchenPinLength, ABILITIES,
+  packingSequence, packingLineOf, duplicatePins, packerByPin, pinTakenBy, kitchenPinLength, ABILITIES, unplacedOn,
 } = await import('../../js/lib/packing.js');
 
 const WEEK = [1, 2, 3, 4, 5, 6];
@@ -156,4 +156,39 @@ test('the kitchen\'s keypad waits for the kitchen\'s numbers, not for a cashier\
   assert.equal(kitchenPinLength([]), 4);
   assert.equal(kitchenPinLength(null), 4);
   assert.equal(kitchenPinLength([{ id: 'p9', name: 'Corto', pin: '12' }]), 4);
+});
+
+test('who has food today and is in no libreta is said for the vans: the place and how many — nobody\'s name', () => {
+  const farms = [
+    { id: 'M', name: 'Mucci', locations: [{ id: 'h1', name: 'Casa 1' }, { id: 'h2', name: 'Casa 2' }] },
+    { id: 'N', name: 'Los Pinos', locations: [{ id: 'n1', name: 'Casa 1' }] },
+    { id: 'S', name: 'Rancho Solo', locations: [] },
+  ];
+  const lines = [{ id: 'l1', name: 'Libreta 1', farmIds: [], placeIds: ['M:h1'], order: [] }, { id: 'l2', name: 'Libreta 2', farmIds: [], placeIds: [], order: [] }];
+  const eats = (id, name, farmId, locationId, deliveryDays = [1, 2, 3, 4, 5, 6]) => ({
+    id, name, farmId, locationId, mealsPerDay: 1, deliveryDays, status: 'active',
+  });
+  const clients = [
+    eats('c1', 'Ana', 'M', 'h1'),
+    eats('c2', 'Beto', 'M', 'h2'),                       // a new house of a farm libreta 1 has: packed with it, on its route
+    eats('c3', 'Carla', 'N', 'n1'), eats('c4', 'Dani', 'N', 'n1'),     // a farm no libreta has
+    eats('c5', 'Eva', 'S', ''),                          // a farm with no houses, in no libreta
+    eats('c6', 'Fito', 'gone', 'x'),                     // a farm that no longer exists
+    eats('c7', 'Gil', 'N', 'n1', [1, 2, 4, 5]),          // not on Wednesdays
+  ];
+  // A Wednesday.
+  const said = unplacedOn({ lines, farms, clients, day: '2026-12-09' });
+  assert.deepEqual(said, [
+    { farm: 'Los Pinos', place: 'Casa 1', people: 2 },
+    { farm: 'Rancho Solo', place: '', people: 1 },
+    { farm: '', place: '', people: 1 },
+  ]);
+  assert.equal(JSON.stringify(said).includes('Carla'), false);
+  // A Thursday, Gil eats too.
+  assert.equal(unplacedOn({ lines, farms, clients, day: '2026-12-10' })[0].people, 3);
+  // Put in a libreta, they are on its route and no longer said.
+  const placed = [{ ...lines[0], placeIds: ['M:h1', 'N:n1', 'S:'] }, lines[1]];
+  assert.deepEqual(unplacedOn({ lines: placed, farms, clients, day: '2026-12-09' }), [{ farm: '', place: '', people: 1 }]);
+  assert.deepEqual(unplacedOn({ lines: placed, farms, clients: clients.filter((one) => one.id !== 'c6'), day: '2026-12-09' }), []);
+  assert.deepEqual(unplacedOn({}), []);
 });

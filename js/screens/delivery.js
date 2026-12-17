@@ -583,7 +583,9 @@ export function renderDelivery() {
   /* --- Today ---------------------------------------------------------------------- */
 
   function todayOf(line) {
-    return dayView({ stops: stopsFor(live, line.id), day: live.days[line.id] || null, farms: store.farms });
+    return dayView({
+      stops: stopsFor(live, line.id), day: live.days[line.id] || null, farms: store.farms, order: live.routes[line.id]?.order,
+    });
   }
 
   function todayCard(line) {

@@ -452,6 +452,35 @@ export function placementProblems({ lines = [], farms = [], clients = [] }) {
 }
 
 /**
+ * Who has food on one day and is in nobody's libreta — said for the vans.
+ *
+ * `placementProblems` is the kitchen's question, over everybody still being
+ * served, so a house is placed before its first morning. This is the same
+ * question asked of one day, and answered in words a delivery phone may be
+ * told: the name of the farm, of the location, and how many people — nobody's
+ * name. A location no libreta packs is on no driver's list; the kitchen is
+ * told as loudly as it can be, and this is for the morning that was missed.
+ *
+ * @returns {{ farm: string, place: string, people: number }[]}  `place` is ''
+ *   for people in none of their farm's locations; `farm` is '' too for people
+ *   with no farm at all
+ */
+export function unplacedOn({ lines = [], farms = [], clients = [], day = todayKey() }) {
+  const weekday = weekdayOf(day);
+  const roster = (clients || []).filter((client) => mealsOn(client, weekday) > 0);
+  const { unplaced, homeless } = placementProblems({ lines, farms, clients: roster });
+  const out = unplaced.map((one) => ({
+    farm: String(one.farm.name || ''),
+    // Not the screen's own word for "no location": that is in the language of
+    // the computer that counted, and it is read on another one.
+    place: one.place.id ? String(one.place.name || '') : '',
+    people: one.people.length,
+  }));
+  if (homeless.length) out.push({ farm: '', place: '', people: homeless.length });
+  return out;
+}
+
+/**
  * Both libretas after the kitchen says "yes, there" to one location the system
  * put in a libreta by itself (`adoptingLine`).
  *

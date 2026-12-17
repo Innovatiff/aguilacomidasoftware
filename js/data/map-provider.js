@@ -14,6 +14,15 @@
  * questions a day (`PER_DAY`) that normal use never comes near: it is there
  * so that a mistake in this app could not use up the month's allowance.
  *
+ * **When the answer has a hole in it.** One place their map cannot get to and
+ * they answer «no solution» for the whole drive — forty stops with no road
+ * because of one. So a drive is asked for until every stretch of it has a
+ * road or has been asked for by itself (`askDrive`): the drive whole; then,
+ * if it came back with a gap, each gap alone; and if it did not come back at
+ * all, its two halves, and theirs, until the stretch that has no road is the
+ * only one left without. That one is remembered (`roadTried`) and not asked
+ * about for a few days.
+ *
  * **Whose the answers are.** Their conditions: what one request returns
  * serves the one who asked. So a road asked of them is kept on the device
  * that asked (`localStorage`) and never written to the kitchen's database for
@@ -88,14 +97,25 @@ async function ask(url, form = null) {
 
 const STORE = 'aguila.roads.v1';
 const COUNT = 'aguila.roads.asked';
+const NONE = 'aguila.roads.none';
 /** A road is asked for again after this long: roads change, and so does their map of them. */
 const KEEP_DAYS = 60;
 const MOST_LEGS = 700;
-/** Questions a day from one device. A day's work is one or two. */
-export const PER_DAY = 40;
+/**
+ * Questions a day from one device. A day's work is one or two; a day with a
+ * stop their map cannot reach, or a van that keeps leaving the road it was
+ * shown, a dozen or two. Two phones at this ceiling every day of a month are
+ * under a fifth of what the provider gives away.
+ */
+export const PER_DAY = 60;
+/** "They have no road for this" stands this long before it is asked again: their map changes a few times a year. */
+const NONE_HOURS = 72;
+/** …and "they could not say" — an answer that was neither a road nor a refusal — this long. */
+const UNSURE_HOURS = 6;
 
 let kept = null;            // Map: 'lat,lng>lat,lng' → { l, m, s, at }
-const tried = new Map();    // the same name → the day it was asked and no road came back
+let none = null;            // { pairs: Map(the same name → until when), lost: Map(a place → until when) }
+let reached = null;         // Set of the places a kept road leaves from or arrives at
 
 const spot = (point) => `${Number(point.lat).toFixed(5)},${Number(point.lng).toFixed(5)}`;
 const pairName = (from, to) => `${spot(from)}>${spot(to)}`;
@@ -133,10 +153,65 @@ function keep(from, to, leg) {
   legs.set(pairName(from, to), {
     l: encodePolyline(leg.path, 5), m: leg.m, s: leg.s, at: Date.now(),
   });
+  reached = null;
   if (legs.size > MOST_LEGS) {
     const byAge = [...legs.entries()].sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
     for (const [name] of byAge.slice(0, legs.size - MOST_LEGS)) legs.delete(name);
   }
+}
+
+/* --- The stretches with no road ----------------------------------------------------- */
+
+function loadNone() {
+  if (none) return none;
+  none = { pairs: new Map(), lost: new Map() };
+  try {
+    const raw = JSON.parse(localStorage.getItem(NONE) || 'null');
+    const now = Date.now();
+    for (const [name, until] of Object.entries(raw?.pairs || {})) if (Number(until) > now) none.pairs.set(name, Number(until));
+    for (const [name, until] of Object.entries(raw?.lost || {})) if (Number(until) > now) none.lost.set(name, Number(until));
+  } catch { /* a phone that keeps nothing asks again; that is all */ }
+  return none;
+}
+
+function persistNone() {
+  const marks = loadNone();
+  try {
+    localStorage.setItem(NONE, JSON.stringify({ pairs: Object.fromEntries(marks.pairs), lost: Object.fromEntries(marks.lost) }));
+  } catch { /* it stays in memory for this visit */ }
+}
+
+/** Whether some road this device keeps leaves from, or arrives at, a place: their map gets there. */
+function isReached(place) {
+  if (!reached) {
+    reached = new Set();
+    for (const name of load().keys()) for (const end of name.split('>')) reached.add(end);
+  }
+  return reached.has(spot(place));
+}
+
+/**
+ * A stretch asked for by itself, and no road came back.
+ *
+ * Written down, so it is not asked again tomorrow morning, and the morning
+ * after. And when one of its two ends is a place their map does get to — some
+ * other road kept here leaves from it — the other end is the one it cannot
+ * reach: then no stretch to or from *that place* is asked for, whatever stop
+ * comes before it on another day.
+ *
+ * @param {string} kind  'noroute': they looked and there is none · 'other': they could not say
+ */
+function noRoad(from, to, kind = 'noroute') {
+  const marks = loadNone();
+  const until = Date.now() + (kind === 'other' ? UNSURE_HOURS : NONE_HOURS) * 3600000;
+  marks.pairs.set(pairName(from, to), until);
+  if (kind !== 'other') {
+    const a = isReached(from);
+    const b = isReached(to);
+    if (a && !b) marks.lost.set(spot(to), until);
+    if (b && !a) marks.lost.set(spot(from), until);
+  }
+  persistNone();
 }
 
 /**
@@ -175,15 +250,28 @@ export function roadCosts(points) {
   };
 }
 
-/** Whether a road between two places was asked for today and there was none. */
-export const roadTried = (from, to) => isPoint(from) && isPoint(to)
-  && (tried.get(pairName(from, to)) === today() || tried.get(pairName(to, from)) === today());
+/**
+ * Whether a road between two places was asked for lately and there was none
+ * — that stretch by itself, or any stretch to one of the two: a place their
+ * map cannot get to.
+ */
+export function roadTried(from, to) {
+  if (!isPoint(from) || !isPoint(to)) return false;
+  const marks = loadNone();
+  const now = Date.now();
+  const stands = (list, name) => (list.get(name) || 0) > now;
+  return stands(marks.pairs, pairName(from, to)) || stands(marks.pairs, pairName(to, from))
+    || stands(marks.lost, spot(from)) || stands(marks.lost, spot(to));
+}
 
 /** Forgets every road this device asked for (the office took the key away; tests). */
 export function forgetRoads() {
   kept = new Map();
-  tried.clear();
-  try { localStorage.removeItem(STORE); localStorage.removeItem(COUNT); } catch { /* nothing kept */ }
+  none = { pairs: new Map(), lost: new Map() };
+  reached = null;
+  try {
+    localStorage.removeItem(STORE); localStorage.removeItem(COUNT); localStorage.removeItem(NONE);
+  } catch { /* nothing kept */ }
 }
 
 function countToday() {
@@ -209,19 +297,23 @@ const NEAR = 8;
 
 /**
  * Asks for the road through these places, in this order, and keeps each
- * stretch of the answer on this device.
+ * stretch of the answer on this device. One question.
  *
  * One question a hundred and forty places; a day's drive is one question.
+ * What it does not do is go after a stretch that came back empty: that is
+ * `askDrive`, which asks with this.
  *
  * @param {{lat:number,lng:number}[]} points
  * @param {object} [how]
  * @param {string}  [how.key]      another key than the one in hand (the panel, trying a new one)
  * @param {boolean} [how.counted]  false: not against the day's ceiling (the office testing a key)
+ * @param {boolean} [how.kept]     false: nothing of the answer is written down on this device — a
+ *   road from wherever a van happens to be is of no use to anybody tomorrow
  * @returns {Promise<{ legs: (null | object)[], m: number, s: number }>} the stretch between each
  *   two consecutive `points`; a null is a stretch with no road
  * @throws an error with `kind`: 'nokey' | 'cap' | 'offline' | 'key' | 'refused' | 'noroute' | 'other'
  */
-export async function askRoute(points, { key = setup.key, counted = true } = {}) {
+export async function askRoute(points, { key = setup.key, counted = true, kept: keeping = true } = {}) {
   const places = (points || []).filter(isPoint);
   if (!tidyKey(key)) throw esriError({ kind: 'nokey', code: 0, message: 'no key' });
   if (places.length < 2 || places.length !== (points || []).length) {
@@ -244,6 +336,8 @@ export async function askRoute(points, { key = setup.key, counted = true } = {})
   const found = new Array(sent.length - 1).fill(null);
   for (let from = 0; from < sent.length - 1; from += MOST_STOPS - 1) {
     const part = sent.slice(from, from + MOST_STOPS);
+    // A question about one stretch and nothing else: what it says of that stretch is final.
+    const alone = keeping && part.length === 2;
     if (counted && asksLeft() <= 0) throw esriError({ kind: 'cap', code: 0, message: 'enough for one day' });
     if (counted) countOne();
     let read;
@@ -251,10 +345,10 @@ export async function askRoute(points, { key = setup.key, counted = true } = {})
       read = readRoute(await ask(ROUTE_URL, routeForm(part, key)), part);
     } catch (error) {
       lastProblem = { kind: error.kind || 'other', message: error.message || '', at: Date.now() };
-      // No road at all for this drive: not asked again today.
-      if (error.kind === 'noroute') {
-        for (let i = 0; i < part.length - 1; i += 1) tried.set(pairName(part[i], part[i + 1]), today());
-      }
+      // No road for this one stretch: not asked about again for a while. A
+      // longer drive with no answer says only that *some* stretch of it has
+      // none — which one is for `askDrive` to find.
+      if (alone && (error.kind === 'noroute' || error.kind === 'other')) noRoad(part[0], part[1], error.kind);
       throw error;
     }
     lastProblem = null;
@@ -263,12 +357,12 @@ export async function askRoute(points, { key = setup.key, counted = true } = {})
     read.legs.forEach((leg, i) => {
       const a = part[i];
       const b = part[i + 1];
-      if (!leg) { tried.set(pairName(a, b), today()); return; }
+      if (!leg) { if (alone) noRoad(a, b); return; }
       const whole = reachPins(leg, a, b);
-      keep(a, b, whole);
+      if (keeping) keep(a, b, whole);
       found[from + i] = { ...whole, asked: true };
     });
-    persist();
+    if (keeping) persist();
   }
 
   for (let i = 0; i < places.length - 1; i += 1) {
@@ -276,6 +370,79 @@ export async function askRoute(points, { key = setup.key, counted = true } = {})
     legs[i] = turnOf[i] === turnOf[i + 1] ? null : found[turnOf[i]];
   }
   return { legs, m, s };
+}
+
+/** The most questions one drive is asked about in one go, pieces and all. */
+export const MEND_MOST = 16;
+
+/**
+ * The roads of a drive this device does not have yet, asked for until every
+ * stretch has one or has been asked for by itself.
+ *
+ *   1. One question: the drive from the first stretch that needs a road to
+ *      the last. On an ordinary morning that is all there is.
+ *   2. It came back with a gap — a place they found no road to, in a drive
+ *      they could otherwise draw: each gap is asked for alone, once. What
+ *      comes back empty then is a stretch with no road (`roadTried`).
+ *   3. It did not come back at all («no solution»: somewhere in it is a
+ *      stretch they cannot drive): its two halves are asked for, and theirs,
+ *      until the one stretch is alone — and every other has its road.
+ *
+ * Always in the order the van drives it; never their own re-ordering.
+ *
+ * @param {{lat:number,lng:number}[]} points  the places of the drive, in order
+ * @param {object} [how]
+ * @param {Function} [how.wanted]  (i) => whether the stretch from place `i` to the next is one to
+ *   ask about at all (a van may have driven it: then it has a better road than theirs)
+ * @param {number}  [how.most]     the most questions this may take
+ * @returns {Promise<{ asked: number, left: number }>} how many questions went out, and how many
+ *   stretches are still to be asked about (the questions ran out first)
+ * @throws what `askRoute` throws when they cannot be asked at all: 'nokey' | 'cap' | 'offline' |
+ *   'key' | 'refused'
+ */
+export async function askDrive(points, { wanted = null, most = MEND_MOST, key = setup.key, counted = true } = {}) {
+  const places = points || [];
+  const need = (i) => {
+    const a = places[i];
+    const b = places[i + 1];
+    return isPoint(a) && isPoint(b) && straight(a, b) > NEAR && (!wanted || wanted(i))
+      && !roadBetween(a, b) && !roadTried(a, b);
+  };
+  /** The places from the first stretch that needs a road to the last, between two of them — or null. */
+  const span = (from, to) => {
+    let first = -1;
+    let last = -1;
+    for (let i = from; i < to; i += 1) if (need(i)) { if (first === -1) first = i; last = i; }
+    return first === -1 ? null : [first, last + 1];
+  };
+
+  let asked = 0;
+  const queue = [[0, places.length - 1]];
+  while (queue.length) {
+    // What an earlier answer brought is not asked for twice.
+    const range = span(...queue.shift());
+    if (!range) continue;
+    if (asked >= most) { queue.unshift(range); break; }
+    const [from, to] = range;
+    asked += 1;
+    try {
+      await askRoute(places.slice(from, to + 1), { key, counted });
+    } catch (error) {
+      // Not theirs to answer today — no key, no signal, refused, enough for one day: nothing more is asked.
+      if (error.kind !== 'noroute' && error.kind !== 'other') throw error;
+      // One stretch, and no road for it: written down by `askRoute`. More than one: in halves.
+      if (to - from > 1) {
+        const mid = from + Math.floor((to - from) / 2);
+        queue.push([from, mid], [mid, to]);
+      }
+      continue;
+    }
+    // It came back. A stretch of it with nothing in it is asked for by itself.
+    if (to - from > 1) for (let i = from; i < to; i += 1) if (need(i)) queue.push([i, i + 1]);
+  }
+  let left = 0;
+  for (const [from, to] of queue) for (let i = from; i < to; i += 1) if (need(i)) left += 1;
+  return { asked, left };
 }
 
 /**

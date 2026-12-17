@@ -384,6 +384,12 @@ body[data-mode="delivery"] .sheet__grip { width: 44px; height: 5px; }
 .ent-day__farm { font-size: 12px; font-weight: 600; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ent-day__place { font-size: var(--fs-md); font-weight: 650; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ent-day__stop.is-done .ent-day__place { color: var(--ink-500); }
+/* A stop of today nobody has a point for: on this list, not on the map. */
+.ent-day__nopin {
+  display: inline-flex; align-items: center; gap: 4px; margin-top: 2px;
+  color: var(--warn-600); font-size: var(--fs-xs); font-weight: 700;
+}
+.ent-day__nopin svg { width: 13px; height: 13px; }
 .ent-day__load {
   flex: none; padding: 5px 11px; border-radius: var(--r-full); background: var(--ink-50);
   font-size: var(--fs-sm); font-weight: 650; color: var(--ink-700); white-space: nowrap;
@@ -641,6 +647,26 @@ body[data-mode="delivery"] .sheet__grip { width: 44px; height: 5px; }
 .ent-nav__n { fill: #e5372c; }
 .ent-nav__s { fill: var(--ink-300); }
 
+/* Stops still to do that have no point: on the list, not on the map — said on
+   the map, so the map is never taken for the whole of the day. Pressed, the list. */
+.ent-nav__unpinned {
+  position: absolute; left: var(--s3); top: var(--s3); z-index: 1100;
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 42px; max-width: calc(100% - 150px); padding: 0 14px 0 11px; border-radius: var(--r-full);
+  background: var(--warn-50); color: #6b4700; font-size: var(--fs-sm); font-weight: 700;
+  box-shadow: 0 0 0 1.5px var(--warn-500), 0 2px 10px rgba(20, 23, 27, .28); touch-action: manipulation;
+}
+.ent-nav__unpinned span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ent-nav__unpinned svg { flex: none; width: 18px; height: 18px; color: var(--warn-600); }
+.ent-nav__unpinned:active { background: #ffedc4; }
+.ent-nav__unpinned[hidden] { display: none; }
+/* …and what the phone has to say about its GPS goes under it, not over it. */
+.ent-nav__unpinned:not([hidden]) ~ .ent-nav__gps { top: calc(var(--s3) + 50px); }
+/* A narrow phone: smaller, so the words fit beside the button for the picture. */
+@media (max-width: 360px) {
+  .ent-nav__unpinned { gap: 4px; max-width: calc(100% - 140px); padding: 0 10px 0 8px; font-size: var(--fs-xs); }
+}
+
 /* The phone will not say where it is. */
 .ent-nav__gps {
   position: absolute; left: 50%; top: var(--s3); transform: translateX(-50%); z-index: 1100;
@@ -788,6 +814,12 @@ body[data-mode="delivery"] .sheet__grip { width: 44px; height: 5px; }
 .ent-nav__qty .ent-nav__bags strong { font-size: 1.5rem; color: #fff; }
 .ent-nav__qty .ent-nav__bags svg { width: 20px; height: 20px; flex: none; color: var(--brand-400); }
 .ent-nav__nocount { margin: 0; font-size: var(--fs-sm); line-height: 1.4; color: var(--text-soft); }
+/* Why the line to this stop is dotted: nobody has a road for it. */
+.ent-nav__noroad {
+  display: flex; align-items: flex-start; gap: 8px; margin: 0;
+  font-size: var(--fs-sm); line-height: 1.4; color: var(--text-soft);
+}
+.ent-nav__noroad svg { flex: none; width: 17px; height: 17px; margin-top: 1px; color: var(--ink-400); }
 
 /* The office's note: grey, with a lock — it is read here, not written. */
 .ent-onote {

@@ -271,7 +271,9 @@ export function watchDay(day, lineId, onData, onError, how) {
  * six and none at seven would stay on the driver's list with the six o'clock
  * number — and so nothing the driver has written is touched.
  */
-export function publishLoad(day, line, { load, totals, notes = {} }, by = '') {
+export function publishLoad(day, line, {
+  load, totals, notes = {}, unplaced = [],
+}, by = '') {
   return setDoc(dayRef(day, line.id), {
     date: day,
     lineId: line.id,
@@ -282,9 +284,11 @@ export function publishLoad(day, line, { load, totals, notes = {} }, by = '') {
     // Replaced whole with the count: a note taken out of somebody's file at
     // nine must not still be on the driver's screen at ten.
     notes,
+    // Who has food today and is in no libreta, and so on no van's list (`unplacedOn`).
+    unplaced,
     loadAt: Date.now(),
     loadBy: String(by || ''),
-  }, { mergeFields: ['date', 'lineId', 'lineName', 'load', 'totals', 'notes', 'loadAt', 'loadBy'] });
+  }, { mergeFields: ['date', 'lineId', 'lineName', 'load', 'totals', 'notes', 'unplaced', 'loadAt', 'loadBy'] });
 }
 
 /** The driver's half: who is taking this libreta out, and since when. */

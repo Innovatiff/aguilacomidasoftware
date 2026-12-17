@@ -2884,7 +2884,18 @@ export const EN = {
   "Crear cajero": "Create cashier",
   "Escoge al menos una caja, o deja «Abre todas las cajas».": "Choose at least one till, or leave “Opens every till” on.",
   "Cajero creado. Ya puede abrir la caja con su PIN.": "Cashier created. They can now open the till with their PIN.",
-  "En las cajas, cada persona tiene su propio PIN (de seis dígitos, si quieres): se registra en Cajas → Cajeros, abre cualquier caja con él, y el recibo, el turno y el corte llevan su nombre": "At the tills, each person has a PIN of their own (six digits, if you like): they’re registered under Tills → Cashiers, open any till with it, and the receipt, the shift and its report carry their name",
+  "1 parada sin punto": "1 stop with no point",
+  "{n} paradas sin punto": "{n} stops with no point",
+  "No salen en el mapa: están en «Paradas».": "They’re not on the map: they’re under “Stops”.",
+  "1 parada de hoy no tiene punto: está en la lista, no en el mapa": "1 of today’s stops has no point: it’s on the list, not on the map",
+  "{n} paradas de hoy no tienen punto: están en la lista, no en el mapa": "{n} of today’s stops have no point: they’re on the list, not on the map",
+  "1 ubicación con pedido hoy no está en ninguna libreta": "1 location with food today isn’t in any logbook",
+  "{n} ubicaciones con pedido hoy no están en ninguna libreta": "{n} locations with food today aren’t in any logbook",
+  "1 persona con pedido hoy no tiene farma": "1 person with food today has no farm",
+  "{n} personas con pedido hoy no tienen farma": "{n} people with food today have no farm",
+  "Ninguna camioneta lo lleva. Avisa a la cocina antes de salir.": "No van is carrying it. Tell the kitchen before you leave.",
+  "En Entregar, el camino a cada parada: si a un tramo le falta, se pide solo, y si la camioneta va por otro lado, desde donde está. Y las paradas sin punto, o que ninguna libreta lleva, se dicen antes de salir": "In Deliver, the road to every stop: a stretch that’s missing one is asked for by itself, and if the van is going another way, from where it is. And stops with no point, or that no logbook carries, are said before leaving",
+  "El mapa no tiene camino hasta esta parada: la línea punteada es sólo una guía recta. Usa el botón de mapas; cuando una camioneta lo recorra, queda guardado.": "The map has no road to this stop: the dotted line is only a straight guide. Use the maps button; once a van drives it, the road is kept.",
 };
 
 /** Sentences the panel wrote to the database earlier, with their variable parts. */

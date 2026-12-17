@@ -21,7 +21,8 @@ import { me, canRoute, myLines } from '../session.js';
 import { openRide } from '../local.js';
 import { watchWaiting, retryWaiting, refused } from '../sync.js';
 import { shareText, rideAsText } from '../share.js';
-import { pointCount } from '../../lib/route.js';
+import { pointCount, unplacedOf } from '../../lib/route.js';
+import { unplacedWords } from '../actions.js';
 import { openMenu } from './menu.js';
 import { viewBuild } from './build.js';
 import { viewPlan } from './plan.js';
@@ -58,6 +59,16 @@ export function viewHome({ onStand } = {}) {
           ? t('1 parada, con ubicación guardada')
           : t('{total} paradas, todas con ubicación guardada', { total: points.total }) })
       : { tone: 'warn', mark: 'pin', text: t('Esta libreta todavía no tiene ubicaciones.') };
+    // …and, of the stops that carry something today, the ones the map cannot
+    // draw. Said before the van leaves: they are on the list, in their turn —
+    // people of a farm with no house of their own among them, whom the route
+    // above does not count — and somebody has to know where they are.
+    const unpinned = today.counted ? mine.filter((stop) => !stop.done && !stop.point).length : 0;
+    const fact = unpinned
+      ? { tone: 'warn', mark: 'pin', text: unpinned === 1
+        ? t('1 parada de hoy no tiene punto: está en la lista, no en el mapa')
+        : t('{n} paradas de hoy no tienen punto: están en la lista, no en el mapa', { n: unpinned }) }
+      : placed;
 
     const count = (number, label, mark) => h('div.ent-load__n',
       h('strong', String(number)), h('span', icon(mark), label));
@@ -96,7 +107,7 @@ export function viewHome({ onStand } = {}) {
             h('div.ent-progress__say', t('{done} de {total} entregadas', { done: delivered, total: mine.length })))
         : null,
 
-      h(`p.ent-trip__fact.is-${placed.tone}`, icon(placed.mark), h('span', placed.text)),
+      h(`p.ent-trip__fact.is-${fact.tone}`, icon(fact.mark), h('span', fact.text)),
 
       riding ? alert(ride.points.length === 1
         ? t('Hay un recorrido sin terminar: 1 parada guardada.')
@@ -104,6 +115,8 @@ export function viewHome({ onStand } = {}) {
 
       actions(line, {
         points, riding,
+        // Something to deliver: a stop of the route — or one only today's count knows of.
+        stops: points.total + mine.length,
         going: !!today.day?.startedAt && !today.day?.finishedAt,
         over: !!today.day?.finishedAt,
       }));
@@ -126,7 +139,9 @@ export function viewHome({ onStand } = {}) {
         h('span.ent-day__n', stop.done ? icon('check') : String(i + 1)),
         h('span.ent-day__what',
           h('span.ent-day__farm', stop.farm.name),
-          h('span.ent-day__place', stop.place.name || t('Sin ubicación'))),
+          h('span.ent-day__place', stop.place.name || t('Sin ubicación')),
+          // Not on the map: said on the list the van is loaded against, before it leaves.
+          stop.done || stop.point ? null : h('span.ent-day__nopin', icon('pin'), t('Sin punto'))),
         stop.done
           ? h('span.ent-day__at', formatTime(stop.done.at))
           : h('span.ent-day__load', stop.load?.bags === 1 ? t('1 bolsa') : t('{n} bolsas', { n: Number(stop.load?.bags) || 0 }))))));
@@ -137,14 +152,14 @@ export function viewHome({ onStand } = {}) {
    * ridden yet has nothing to deliver *to* — no stop has a point — so for
    * whoever may arm it, arming it is the thing to do; after that, delivering.
    */
-  function actions(line, { points, riding, going, over }) {
+  function actions(line, { points, riding, stops, going, over }) {
     // The one thing to do next is the one big button: as wide as the card and a thumb tall.
     const big = (primary) => (primary ? { block: true, size: 'lg', className: 'ent-cta' } : {});
     // Delivered already: the day is there to look at, not a thing left to do.
     const deliver = (primary) => button(over ? t('Ver la entrega de hoy') : (going ? t('Seguir entregando') : t('Entregar')), {
       variant: primary ? (over ? 'soft' : 'primary') : 'ghost', ...big(primary),
       icon: over ? 'check' : 'truck',
-      disabled: !points.total,
+      disabled: !stops,
       onClick: () => go(viewDeliver, { lineId: line.id }),
     });
     const build = (primary) => button(riding ? t('Seguir el recorrido') : t('Armar la ruta'), {
@@ -157,6 +172,21 @@ export function viewHome({ onStand } = {}) {
     return h('div.stack.stack-2',
       armFirst ? build(true) : deliver(true),
       h('div.btn-group', look, canRoute() ? (armFirst ? deliver(false) : build(false)) : null));
+  }
+
+  /**
+   * People with food today in a location no libreta packs: on no van's list.
+   * The same for every libreta — it is about what none of them carries — so it
+   * is said once, above them, and before the button that drives off.
+   */
+  function leftOutCard(lines) {
+    const found = lines.map((line) => unplacedOf(dayStops(line.id).day)).find((list) => list.length) || [];
+    const words = unplacedWords(found);
+    if (!words) return null;
+    return h('div.ent-leftout', alert(h('div.stack.stack-1',
+      h('strong', words.head),
+      words.where ? h('span', words.where) : null,
+      h('span', words.tail)), 'bad'));
   }
 
   function waitingCard() {
@@ -201,6 +231,7 @@ export function viewHome({ onStand } = {}) {
 
     return page(
       waitingCard(),
+      leftOutCard(lines),
       lines.length
         ? lines.map(lineCard)
         : h('div.ent-trip', alert(me.office

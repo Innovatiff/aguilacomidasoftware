@@ -27,7 +27,7 @@ import {
   lineMatrix, straight, ROAD_SPEED,
 } from '../lib/route.js';
 import {
-  mapKey, roadBetween, roadCosts, roadTried, askRoute,
+  mapKey, roadBetween, roadCosts, roadTried, askDrive,
 } from './map-provider.js';
 
 const online = () => typeof navigator === 'undefined' || navigator.onLine !== false;
@@ -112,12 +112,14 @@ export async function anyMatrix(points, { byRoad = true } = {}) {
 
 /**
  * Measures drives by road: for each one that has a stretch this device has
- * not measured yet, the whole drive is asked for — one question a drive.
+ * not measured yet, the drive is asked for — one question a drive, and a few
+ * more when a place on it has no road (`askDrive`): the rest of that drive is
+ * measured all the same, and the one stretch is estimated and said to be.
  *
  * @param {{lat:number,lng:number}[]} points
  * @param {number[][]} drives   each a run of indexes into `points`, in driving order
  * @returns {Promise<boolean>} whether anything was asked (and so the matrix is worth reading again)
- * @throws what `askRoute` throws, when the provider cannot be asked or refuses
+ * @throws what `askDrive` throws, when the provider cannot be asked or refuses
  */
 export async function measureDrives(points, drives) {
   let asked = false;
@@ -131,8 +133,7 @@ export async function measureDrives(points, drives) {
       if (!roadBetween(a, b) && !roadTried(a, b)) { unknown = true; break; }
     }
     if (!unknown) continue;
-    await askRoute(places);
-    asked = true;
+    if ((await askDrive(places)).asked) asked = true;
   }
   return asked;
 }

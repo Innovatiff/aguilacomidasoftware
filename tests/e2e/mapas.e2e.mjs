@@ -344,8 +344,9 @@ check('and it is measured by road — both what it costs and what it saves', /Ah
 const questions = asked(panel, 'route').slice(before);
 check('by measuring drives: a handful of questions, not a table of every pair',
   questions.length >= 2 && questions.length <= 6, `${questions.length} questions`);
-check('each of them a drive from the kitchen through the four stops and back, in an order — never "find me the best one"',
-  questions.every((one) => one.stops === 6 && one.best === 'false' && one.token === GOOD_KEY), JSON.stringify(questions));
+check('each of them a drive in an order — the first from the kitchen through the four stops and back, the next the part of theirs not yet measured — never "find me the best one"',
+  questions[0]?.stops === 6 && questions.every((one) => one.stops >= 2 && one.stops <= 6 && one.best === 'false' && one.token === GOOD_KEY),
+  JSON.stringify(questions));
 await shot(panel, 'm06-panel-best-by-road');
 await panel.page.getByRole('button', { name: 'Usar este orden' }).click();
 const route = await until(async () => { const found = await read('routes/l1'); return found?.optimized ? found : null; }, { ms: 10000 });

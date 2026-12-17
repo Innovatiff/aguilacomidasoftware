@@ -123,7 +123,10 @@ export function routeForm(points, key) {
  *              this permission, the site is not on its list, or the month's
  *              free allowance is used up
  *   'noroute'  they looked and there is no road: a point in a lake, a farm
- *              their map does not reach
+ *              their map does not reach. One such place in a drive and they
+ *              answer this for the whole drive — which is why a drive that
+ *              gets this answer is asked for again in pieces (`askDrive` in
+ *              js/data/map-provider.js), until the one stretch is found
  *   'other'    anything else, with their own words
  *
  * @returns {null | { kind: string, code: number, message: string }}
@@ -137,7 +140,9 @@ export function esriProblem(json) {
   let kind = 'other';
   if (code === 498 || code === 499 || /invalid token|token required|token expired/i.test(message)) kind = 'key';
   else if (code === 401 || code === 403 || /permission|privilege|not allowed|referr?er|quota|limit/i.test(message)) kind = 'refused';
-  else if (code === 400 || code === 404) kind = 'noroute';
+  // "No solution found" has been seen under more than one number: their words decide too.
+  else if (code === 400 || code === 404
+    || /no solution|no route|not located|unlocated|unreachable|cannot be reached|invalid locations/i.test(message)) kind = 'noroute';
   return { kind, code, message };
 }
 

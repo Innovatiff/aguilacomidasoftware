@@ -29,6 +29,12 @@
  * in one question, once, kept on this phone — and drawn from the first
  * morning; and the streets can be swapped for the view from above. A road a
  * van drove still comes first: it is the one with the farm's lane in it.
+ * A drive that comes back with a stretch missing, or does not come back
+ * because of one place the provider cannot reach, is asked for again in
+ * pieces until only that one stretch is without a road. And a van that is
+ * not on the road to the stop in hand — it left from somewhere else, took
+ * another way, or was sent to a stop out of its turn — has the road asked
+ * for from where it is.
  *
  * **Where the map looks.** It opens on the van and the stop in hand, framed
  * together: that is the question a driver has standing at the kitchen, or at
@@ -60,7 +66,9 @@ import {
   deliveryRulesMissing, notesRulesMissing, kitchenPoint, routeOf, dayOff,
 } from '../state.js';
 import { me, canRoute, author } from '../session.js';
-import { saveStopPoint, addOtherStop, stopTitle } from '../actions.js';
+import {
+  saveStopPoint, addOtherStop, stopTitle, unplacedWords,
+} from '../actions.js';
 import { followGps, gpsMessage } from '../gps.js';
 import { keepAwake } from '../awake.js';
 import { createMap } from '../map.js';
@@ -71,11 +79,13 @@ import {
 import { errorText, saved } from '../../firebase.js';
 import {
   directionsUrl, appleDirectionsUrl, straight, bearing, alongPath, driveChain, knownLegs, checkedLeg, legId, distanceWords, isPoint,
-  DETOUR, ROAD_SPEED, NOTE_MAX,
+  unplacedOf, DETOUR, ROAD_SPEED, NOTE_MAX,
 } from '../../lib/route.js';
 import { isApple } from '../device.js';
 import { driveWords, nextDeliveryWords } from '../../ui/route-plan.js';
-import { roadBetween, roadTried, askRoute } from '../../data/map-provider.js';
+import {
+  roadBetween, roadTried, askRoute, askDrive, asksLeft,
+} from '../../data/map-provider.js';
 import { imageryTiles } from '../../lib/esri.js';
 import { choice, setChoice } from '../local.js';
 import { formatTime, formatDayShort, dayOf } from '../../lib/dates.js';
@@ -99,6 +109,17 @@ const LEFT_KITCHEN = 300;
 const REST = 1300;
 /** Metres a second. At this pace or more the van is being driven: the map goes onto it. */
 const DRIVING = 2.5;
+/** Closer to the stop than this, nobody needs to be shown the way. */
+const NEARLY_THERE = 200;
+/** The road from where the van is: asked for no more often than this… */
+const FROM_HERE_EVERY = 60 * 1000;
+/** …no more times than this for one stop… */
+const FROM_HERE_MOST = 6;
+/** …and never with the day's last questions, which are for the day's drive. */
+const FROM_HERE_KEEPS = 10;
+/** The day's drive could not be asked for: tried again after this long, and three times as long after each failure. */
+const ROADS_AGAIN = 5 * 60 * 1000;
+const ROADS_AGAIN_MOST = 60 * 60 * 1000;
 /** …and so it is once it is this far from where it stood when the map last showed the way to a stop. */
 const PULLED_AWAY = 40;
 /** On the open road the map stands back a little; in a yard, or coming up to a door, it comes in close. */
@@ -151,8 +172,10 @@ export function viewDeliver({ lineId }) {
   const needle = h('span.ent-nav__needle', { 'aria-hidden': 'true' });
   needle.innerHTML = '<svg viewBox="0 0 24 24"><path class="ent-nav__n" d="M12 2.5 16.4 12H7.6z"/><path class="ent-nav__s" d="M12 21.5 7.6 12h8.8z"/></svg>';
   const north = h('button.ent-nav__north', { type: 'button', hidden: true }, needle);
+  // Stops still to do that nobody has saved a point for: they are on the list and not on the map, and the map says so.
+  const unpinned = h('button.ent-nav__unpinned', { type: 'button', hidden: true });
   const panel = h('div.ent-nav__panel');
-  const root = h('div.ent-nav', h('div.ent-nav__mapwrap', mapHost, layers, north, gpsPill, locate, whole), panel);
+  const root = h('div.ent-nav', h('div.ent-nav__mapwrap', mapHost, layers, north, unpinned, gpsPill, locate, whole), panel);
 
   frame({
     title: t('Entregar'),
@@ -226,6 +249,7 @@ export function viewDeliver({ lineId }) {
     showNorth();
   };
   gpsPill.onclick = () => { if (gpsProblem) toastBad(gpsMessage(gpsProblem)); };
+  unpinned.onclick = () => openList();
 
   /* --- Where the map looks ----------------------------------------------------------- */
 
@@ -392,8 +416,11 @@ export function viewDeliver({ lineId }) {
   let roadsAsking = false;
   let roadsAskedFor = '';     // the drive last asked about
   let roadsAgainAt = 0;       // …and when the same drive may be asked about again
+  let roadsWait = ROADS_AGAIN;  // …and how long that is, which grows while they do not answer
   let roadsKey = '';          // …and the key it was asked with
   let roadsTimer = null;
+  let roadsLooked = false;    // whether the day's drive has been looked at since this screen opened
+  let quietUntil = 0;         // they would not answer — refused, no signal, enough for one day: nothing is asked before this
 
   const canAskNow = () => alive && !!live.maps.key && !roadsAsking && navigator.onLine !== false
     // Not before this libreta's route and today's count have been heard of — once
@@ -408,36 +435,118 @@ export function viewDeliver({ lineId }) {
    * the stops arrive one after another when the screen opens, and each of
    * them changes the drive; the question goes out once they have stopped.
    */
-  function wantRoads() {
+  function wantRoads(after = 1500) {
     clearTimeout(roadsTimer);
-    if (canAskNow()) roadsTimer = setTimeout(askRoads, 1500);
+    if (canAskNow()) roadsTimer = setTimeout(askRoads, after);
   }
 
   /**
-   * The question itself: the whole drive, once. Nothing is asked without a
+   * The question itself: the day's drive, once — and then whatever stretch of
+   * it came back empty, by itself (`askDrive`). Nothing is asked without a
    * key, without signal, for a stretch a van has driven or this phone already
-   * has, or for one that was asked today and has no road.
+   * has, or for one that was asked lately and has no road.
    */
   function askRoads() {
     if (!canAskNow() || !isReady()) return;
     const road = drive();
     // Another key (the office replaced one that was refused): what the old one was told no longer counts.
-    if (live.maps.key !== roadsKey) { roadsKey = live.maps.key; roadsAskedFor = ''; }
-    const missing = road.legs.some((leg, i) => {
-      const from = road.chain[i].point;
-      const to = road.chain[i + 1].point;
-      return !leg && straight(from, to) > 60 && !roadTried(from, to);
-    });
-    if (!missing) return;
+    if (live.maps.key !== roadsKey) { roadsKey = live.maps.key; roadsAskedFor = ''; roadsWait = ROADS_AGAIN; quietUntil = 0; }
+    const from = (i) => road.chain[i].point;
+    // A stretch to ask about: nobody has driven it, and it is long enough to be a road.
+    const wanted = (i) => !road.legs[i] && straight(from(i), from(i + 1)) > 60;
+    const missing = road.legs.some((leg, i) => wanted(i) && !roadTried(from(i), from(i + 1)));
+    roadsLooked = true;
+    if (!missing) { wantHere(); return; }
     const asked = road.chain.map((place) => `${place.point.lat},${place.point.lng}`).join('|');
-    if (asked === roadsAskedFor && Date.now() < roadsAgainAt) return;
+    // Not while they are not answering; nor the very same drive again before its turn.
+    const until = Math.max(quietUntil, asked === roadsAskedFor ? roadsAgainAt : 0);
+    if (Date.now() < until) {
+      // Again when the wait is over, whether or not anything else changes in the meantime.
+      wantRoads(until - Date.now() + 500);
+      wantHere();
+      return;
+    }
+    if (asked !== roadsAskedFor) roadsWait = ROADS_AGAIN;
     roadsAskedFor = asked;
-    roadsAgainAt = Date.now() + 5 * 60 * 1000;
     roadsAsking = true;
-    askRoute(road.chain.map((place) => place.point))
-      // Refused, no signal, no such road: the map stays as it was — guides, and the roads already learned.
-      .catch(() => {})
+    askDrive(road.chain.map((place) => place.point), { wanted })
+      .then(({ left }) => {
+        // Some of it still to ask about — the questions for one go ran out: soon. All of it: no hurry.
+        roadsWait = ROADS_AGAIN;
+        roadsAgainAt = Date.now() + (left ? 20 * 1000 : ROADS_AGAIN);
+      }, () => {
+        // Refused, no signal, enough for one day: the map stays as it was — guides, and the roads
+        // already learned — and they are asked again later, each time after a longer wait.
+        roadsAgainAt = notAnswering();
+      })
       .finally(() => { roadsAsking = false; if (alive) paint(); });
+  }
+
+  /**
+   * They could not be asked, or would not answer: nothing more is asked of
+   * them for a while — neither the day's drive nor the road from the van —
+   * and for three times as long after each time it happens again. A key they
+   * no longer know is a key they will not know a minute from now either.
+   *
+   * @returns {number} when they may be asked again
+   */
+  function notAnswering() {
+    quietUntil = Date.now() + roadsWait;
+    roadsWait = Math.min(roadsWait * 3, ROADS_AGAIN_MOST);
+    return quietUntil;
+  }
+
+  /* --- The road from where the van is -------------------------------------------------- */
+
+  let hereRoad = null;        // { key, to, path, m, s }: the road asked for from where the van was, to a stop
+  let hereAsking = false;
+  let hereAskedAt = 0;
+  const hereAsked = new Map();   // stop → how many times it was asked for
+
+  /** The road asked for from the van to this stop, while its point is the one it was asked to. */
+  const hereTo = (target) => (hereRoad && target?.point && hereRoad.key === target.key
+    && straight(hereRoad.to, target.point) <= 8 ? hereRoad : null);
+
+  /**
+   * Has the road to the stop in hand asked for *from where the van is*, when
+   * the van is on no road this phone knows to that stop: it left from
+   * somewhere that is not the kitchen, it took another way, the stop was
+   * picked out of its turn, or nobody has a road for that stretch.
+   *
+   * Sparingly: with a key and signal, a reading worth trusting, not when the
+   * door is a few steps away, not more than once a minute, a handful of times
+   * a stop — and never with the day's last questions. The answer is drawn and
+   * forgotten: nothing of it is kept on the phone.
+   */
+  function wantHere(state = null) {
+    if (!alive || hereAsking || roadsAsking || !roadsLooked || !live.maps.key || navigator.onLine === false) return;
+    if (Date.now() < quietUntil) return;
+    if (!fix || fix.acc > 60 || Date.now() - fix.at > 30000 || !isReady()) return;
+    if (document.visibilityState === 'hidden') return;
+    const seen = state || now();
+    const target = seen.target;
+    if (!target?.point || straight(fix, target.point) < NEARLY_THERE) return;
+    if (Date.now() - hereAskedAt < FROM_HERE_EVERY) return;
+    if ((hereAsked.get(target.key) || 0) >= FROM_HERE_MOST || asksLeft() <= FROM_HERE_KEEPS) return;
+    if (roadTo(target, drive(seen))?.on) return;
+
+    const key = target.key;
+    const to = target.point;
+    hereAsking = true;
+    hereAskedAt = Date.now();
+    hereAsked.set(key, (hereAsked.get(key) || 0) + 1);
+    askRoute([{ lat: fix.lat, lng: fix.lng }, to], { kept: false })
+      .then((answer) => {
+        const leg = answer.legs[0];
+        if (leg) hereRoad = { key, to, path: leg.path, m: leg.m, s: leg.s };
+        // They looked, and there is no road to that door from here: asking again from the next corner will not find one.
+        else hereAsked.set(key, FROM_HERE_MOST);
+      }, (error) => {
+        if (error?.kind === 'noroute') hereAsked.set(key, FROM_HERE_MOST);
+        // Anything else is not about this stop: it is them, or the signal.
+        else if (error?.kind !== 'other') notAnswering();
+      })
+      .finally(() => { hereAsking = false; if (alive) paint(); });
   }
 
   /* --- Read off the data ----------------------------------------------------------- */
@@ -478,14 +587,25 @@ export function viewDeliver({ lineId }) {
    * The known road to the stop in hand, and where the van is along it — `on`
    * is null with no GPS. Null altogether when there is no such road, or the
    * van is not on it: it came from somewhere else, or took another way.
+   *
+   * The road of the day's drive first — the one from the stop before. When
+   * the van is not on that one, the road that was asked for from where the
+   * van was (`fromHere`), for as long as the van keeps to it.
    */
   function roadTo(target, road) {
     if (!target?.point) return null;
     const known = legInto(road, target.key);
-    if (!known) return null;
-    if (!fix) return { leg: known, on: null };
-    const on = alongPath(known.path, fix);
-    return on && on.off <= OFF_ROAD ? { leg: known, on } : null;
+    if (known) {
+      if (!fix) return { leg: known, on: null };
+      const on = alongPath(known.path, fix);
+      if (on && on.off <= OFF_ROAD) return { leg: known, on };
+    }
+    const mine = fix ? hereTo(target) : null;
+    if (mine) {
+      const on = alongPath(mine.path, fix);
+      if (on && on.off <= OFF_ROAD) return { leg: mine, on, fromHere: true };
+    }
+    return null;
   }
 
   /** Where a place of the drive is: the kitchen, or a stop of today. */
@@ -727,7 +847,12 @@ export function viewDeliver({ lineId }) {
       const state = now();
       const done = [...state.done].sort((a, b) => (a.done.at || 0) - (b.done.at || 0));
       const off = state.counted ? state.stops.filter((stop) => stop.load === null) : [];
+      // People with food today whom no libreta carries: not a stop of this list, nor of any other.
+      const adrift = unplacedWords(unplacedOf(state.day));
       mount(body,
+        adrift
+          ? alert(h('div.stack.stack-1', h('strong', adrift.head), adrift.where ? h('span', adrift.where) : null, h('span', adrift.tail)), 'bad')
+          : null,
         state.todo.length
           ? h('div.stack.stack-2',
               h('div.ent-h', t('Por entregar'), h('span.ent-h__n', String(state.todo.length))),
@@ -805,7 +930,27 @@ export function viewDeliver({ lineId }) {
         : null,
 
       stop.point ? null : alert(t('Todavía no tiene ubicación guardada. Cuando llegues, guárdala: la próxima vez el mapa te trae directo.'), 'warn'),
+      // The dotted line is explained where it is the only line there is: nobody has a road for this stretch.
+      noRoadTo(stop, state)
+        ? h('p.ent-nav__noroad', icon('route'),
+            h('span', t('El mapa no tiene camino hasta esta parada: la línea punteada es sólo una guía recta. Usa el botón de mapas; cuando una camioneta lo recorra, queda guardado.')))
+        : null,
     ];
+  }
+
+  /**
+   * Whether the stretch into a stop has no road and is not going to get one
+   * by asking: the kitchen has a key, the map provider was asked for that
+   * stretch by itself and has none, no van has driven it, and the van is not
+   * on a road asked for from where it was. Said in words then — a dotted line
+   * with no explanation reads as a map that is broken.
+   */
+  function noRoadTo(stop, state) {
+    if (!stop.point || !live.maps.key) return false;
+    const road = drive(state);
+    const at = road.chain.findIndex((place, i) => i > 0 && place.key === stop.key);
+    if (at < 1 || road.legs[at - 1] || !roadTried(road.chain[at - 1].point, stop.point)) return false;
+    return !roadTo(stop, road)?.on;
   }
 
   /** …and what is done about it: the one big button, and the two small ones under it. */
@@ -929,13 +1074,27 @@ export function viewDeliver({ lineId }) {
         if (!arrived) lines.push({ kind: 'guess', path: [[from.point.lat, from.point.lng], [place.point.lat, place.point.lng]] });
         return;
       }
-      lines.push({ kind: arrived ? 'gone' : (inHand ? 'now' : 'plan'), path: leg.path, theirs: !!leg.asked });
+      // The road in hand is the one drawn as such — unless the van is coming another way, and then that one is.
+      lines.push({ kind: arrived ? 'gone' : (inHand && !mine?.fromHere ? 'now' : 'plan'), path: leg.path, theirs: !!leg.asked });
     });
+    // On the road that was asked for from where the van was: that is the way in hand.
+    if (mine?.fromHere) lines.push({ kind: 'now', path: mine.leg.path, theirs: true });
     // Not on a known road to the stop: a dotted line from the van, so the eye finds the door.
-    if (fix && target?.point && !mine?.on) {
+    else if (fix && target?.point && !mine?.on) {
       lines.push({ kind: 'reach', path: [[fix.lat, fix.lng], [target.point.lat, target.point.lng]] });
     }
     map.drawLines(lines);
+
+    // A stop with no point cannot be drawn. So that the map is never taken for
+    // the whole of the day, it says how many of the stops still to do are not on it.
+    const missing = state.todo.filter((stop) => !stop.point).length;
+    const said = missing ? (missing === 1 ? t('1 parada sin punto') : t('{n} paradas sin punto', { n: missing })) : '';
+    if (unpinned.dataset.said !== said) {
+      unpinned.dataset.said = said;
+      unpinned.hidden = !missing;
+      unpinned.title = t('No salen en el mapa: están en «Paradas».');
+      mount(unpinned, icon('alert'), h('span', said));
+    }
 
     map.drawPins([
       ...(isPoint(kitchenPoint()) ? [{ key: 'kitchen', point: kitchenPoint(), state: 'home' }] : []),
@@ -1056,7 +1215,11 @@ export function viewDeliver({ lineId }) {
       && straight(fix, kitchen) > LEFT_KITCHEN) begin();
 
     // The dotted line follows the van; the roads themselves do not change with it.
-    if (first || !roadTo(state.target, drive(state))?.on) drawMap(state);
+    if (first || !roadTo(state.target, drive(state))?.on) {
+      drawMap(state);
+      // …and the road from here is asked for, when there is somebody to ask.
+      wantHere(state);
+    }
 
     // Being driven — at a driving pace, or well away from where it stood: the map goes onto the van.
     if (view === 'both' && !held && ((fix.acc <= 60 && pace >= DRIVING)
@@ -1106,7 +1269,7 @@ export function viewDeliver({ lineId }) {
   const paint = calm(draw);
   const gps = followGps({ onFix, onError: onGpsError });
   // Signal again: a road that could not be asked for a moment ago can be now.
-  const onSignal = () => { roadsAgainAt = 0; if (alive) paint(); };
+  const onSignal = () => { roadsAgainAt = 0; quietUntil = 0; roadsWait = ROADS_AGAIN; if (alive) paint(); };
   window.addEventListener('online', onSignal);
   const stops = [
     // The screen waits for an open sheet to close before it is drawn again;

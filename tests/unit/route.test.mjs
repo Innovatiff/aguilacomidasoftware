@@ -326,7 +326,22 @@ test('each stop is told the people, plates and bags the packer was', () => {
 
 /* --- One day's delivery ---------------------------------------------------------------------- */
 
-const { dayView, carrying, sumLoad } = await import('../../js/lib/route.js');
+const {
+  dayView, carrying, sumLoad, unplacedOf, sameUnplaced,
+} = await import('../../js/lib/route.js');
+
+test('who no van carries is read off the day\'s count carefully: it is shown as it comes', () => {
+  assert.deepEqual(unplacedOf(null), []);
+  assert.deepEqual(unplacedOf({ load: {} }), [], 'a count from before this was published says nothing');
+  assert.deepEqual(unplacedOf({ unplaced: 'x' }), []);
+  assert.deepEqual(unplacedOf({ unplaced: [{ farm: 'Los Pinos', place: 'Casa 1', people: 2 }, null, { farm: 'x', people: 0 }, { people: '3' }] }),
+    [{ farm: 'Los Pinos', place: 'Casa 1', people: 2 }, { farm: '', place: '', people: 3 }]);
+  const one = [{ farm: 'Los Pinos', place: 'Casa 1', people: 2 }, { farm: 'Solo', place: '', people: 1 }];
+  assert.equal(sameUnplaced(one, [...one].reverse()), true, 'in whatever order it was counted');
+  assert.equal(sameUnplaced(one, [{ ...one[0], people: 3 }, one[1]]), false);
+  assert.equal(sameUnplaced([], undefined), true, 'nobody, and a count that never said: nothing to write');
+  assert.equal(sameUnplaced(one, undefined), false);
+});
 
 test('a day\'s stops: what to carry, what to skip, and what is not known yet', () => {
   const stops = routeStops({ lines: LINES, lineId: 'l1', farms: FARMS });
@@ -358,10 +373,45 @@ test('a stop the kitchen packed for that the route does not know is added, not d
     // Casa Azul belongs to the other libreta's farm, and a house that was deleted.
     day: { load: { 'fc:c1': { people: 1, plates: 1, bags: 1 }, 'fa:gone': { people: 2, plates: 2, bags: 1 }, 'nofarm:x': { people: 1, plates: 1, bags: 1 } } },
   });
-  assert.deepEqual(keys(view.stops), ['fb:b1', 'fa:a1', 'fa:a2', 'fc:c1', 'fa:gone']);
-  assert.equal(view.stops[3].place.name, 'Casa Azul');
-  assert.equal(view.stops[4].place.name, '', 'a house that no longer exists still has its bags in the van');
-  assert.equal(view.stops[3].point, null);
+  // The house that was deleted goes with the rest of its farm; the other libreta's, with nothing of its farm here, last.
+  assert.deepEqual(keys(view.stops), ['fb:b1', 'fa:a1', 'fa:a2', 'fa:gone', 'fc:c1']);
+  assert.equal(view.stops[4].place.name, 'Casa Azul');
+  assert.equal(view.stops[3].place.name, '', 'a house that no longer exists still has its bags in the van');
+  assert.equal(view.stops[4].point, null);
+});
+
+test('people of a farm who are in none of its houses are a stop of the day — driven with their farm, not forty stops later', () => {
+  // What a phone has: the farms and the libretas, and nobody's name. It cannot know that two people of
+  // Mucci are in no house of it — «Sin ubicación» — until the kitchen's count says so.
+  const stops = routeStops({ lines: LINES, lineId: 'l1', farms: FARMS });
+  assert.deepEqual(keys(stops), ['fb:b1', 'fa:a1', 'fa:a2']);
+  const day = { load: { 'fb:b1': { people: 1, plates: 1, bags: 1 }, 'fb:': { people: 2, plates: 2, bags: 1 }, 'fa:a2': { people: 1, plates: 1, bags: 1 } } };
+  const view = dayView({ stops, day, farms: FARMS });
+  assert.deepEqual(keys(view.stops), ['fb:b1', 'fb:', 'fa:a1', 'fa:a2'], 'right after the last house of its own farm');
+  const adrift = view.stops[1];
+  assert.deepEqual([adrift.farm.id, adrift.place.id, adrift.place.name, adrift.load.bags], ['fb', '', '', 1]);
+  assert.equal(adrift.point, null, 'with no point until somebody stands there and saves it');
+  assert.deepEqual(keys(carrying(view.stops)), ['fb:b1', 'fb:', 'fa:a2'], 'and it is one of the stops that carry something');
+  assert.deepEqual(sumLoad(carrying(view.stops)), { bags: 3, people: 4, plates: 4 });
+
+  // Its point, once saved, is the farm's own "no house" point.
+  const saved = FARMS.map((farm) => (farm.id === 'fb' ? { ...farm, geo: { ...(farm.geo || {}), _: { lat: 42.07, lng: -82.63 } } } : farm));
+  assert.deepEqual(dayView({ stops, day, farms: saved }).stops[1].point, { lat: 42.07, lng: -82.63 });
+
+  // A farm with no houses at all is only ever that: every one of its people, one stop.
+  const bare = [...FARMS, { id: 'fz', name: 'Rancho Solo', locations: [] }];
+  const withBare = dayView({ stops, farms: bare, day: { load: { ...day.load, 'fz:': { people: 3, plates: 3, bags: 1 } } } });
+  assert.deepEqual(keys(withBare.stops), ['fb:b1', 'fb:', 'fa:a1', 'fa:a2', 'fz:'], 'nothing of its farm is on the route: last');
+  assert.equal(carrying(withBare.stops).length, 4);
+
+  // Where somebody gave it a turn in the route's order, that is its turn.
+  const ordered = dayView({ stops, farms: bare, day: { load: { ...day.load, 'fz:': { people: 3, plates: 3, bags: 1 } } }, order: ['fz:', 'fb:b1', 'fa:a1', 'fb:', 'fa:a2'] });
+  assert.deepEqual(keys(ordered.stops), ['fz:', 'fb:b1', 'fa:a1', 'fb:', 'fa:a2']);
+  const between = dayView({ stops, farms: bare, day: { load: { 'fz:': { people: 3, plates: 3, bags: 1 } } }, order: ['fb:b1', 'fz:', 'fa:a1', 'fa:a2'] });
+  assert.deepEqual(keys(between.stops), ['fb:b1', 'fz:', 'fa:a1', 'fa:a2']);
+
+  // Before the kitchen has counted, a phone cannot know of it: the route as it is, and "ask".
+  assert.deepEqual(keys(dayView({ stops, day: null, farms: bare }).stops), ['fb:b1', 'fa:a1', 'fa:a2']);
 });
 
 /* --- Distances for an order ------------------------------------------------------------------- */

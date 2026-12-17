@@ -190,7 +190,10 @@ export const deliveryRulesMissing = () =>
  * office's screen reads the same day with).
  */
 export function dayStops(lineId) {
-  const view = dayView({ stops: stopsOf(lineId), day: live.days[lineId] || null, farms: live.farms });
+  const route = routeOf(lineId);
+  const view = dayView({
+    stops: stopsOf(lineId, route), day: live.days[lineId] || null, farms: live.farms, order: route?.order,
+  });
   // And what the drivers have written about each door.
   return { ...view, stops: view.stops.map((stop) => ({ ...stop, note: live.placeNotes[stop.key] || null })) };
 }

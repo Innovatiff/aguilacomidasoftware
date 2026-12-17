@@ -48,10 +48,15 @@ const refusal = (key, { needs = 'roads' } = {}) => {
  *
  * @param {URLSearchParams|object|string} form  what was sent
  * @param {object} [how]
- * @param {Array<[number, number]>} [how.lost]  points (lat, lng) their map has no road to
+ * @param {Array<[number, number]>} [how.lost]  points (lat, lng) their map has no road to: left
+ *   out of the drive, which is drawn through the others
+ * @param {Array<[number, number]>} [how.cut]   points their map has, on a road that goes nowhere:
+ *   a drive with one of them in it has «no solution», whole — as theirs is documented to
+ * @param {Array<[number, number]>} [how.broken]  points a drive through which gets an answer that
+ *   is neither a road nor a reason: «Error performing solve», as a server having a bad moment says
  * @param {number} [how.speed]  km/h of every road in this pretend country
  */
-export function fakeSolve(form, { lost = [], speed = 48 } = {}) {
+export function fakeSolve(form, { lost = [], cut = [], broken = [], speed = 48 } = {}) {
   const fields = typeof form === 'string' || !(form instanceof URLSearchParams) ? new URLSearchParams(form) : form;
   const no = refusal(fields.get('token') || '');
   if (no) return no;
@@ -68,6 +73,20 @@ export function fakeSolve(form, { lost = [], speed = 48 } = {}) {
   const isLost = (door) => lost.some(([lat, lng]) => Math.abs(lat - door.lat) < 1e-5 && Math.abs(lng - door.lng) < 1e-5);
   if (doors.every(isLost) || doors.filter((door) => !isLost(door)).length < 2) {
     return { error: { code: 400, message: 'Unable to complete operation.', details: ['No solution found.'] } };
+  }
+  if (doors.some((door) => broken.some(([lat, lng]) => Math.abs(lat - door.lat) < 1e-5 && Math.abs(lng - door.lng) < 1e-5))) {
+    return { error: { code: 500, message: 'Error performing solve', details: [] } };
+  }
+  // One place nothing drives to, and there is no drive: not for that stretch, for all of it.
+  const at = doors.findIndex((door) => cut.some(([lat, lng]) => Math.abs(lat - door.lat) < 1e-5 && Math.abs(lng - door.lng) < 1e-5));
+  if (at !== -1) {
+    return {
+      error: {
+        code: 400,
+        message: 'Unable to complete operation.',
+        details: [`No solution found. No route from location ${Math.max(1, at)} to location ${Math.max(1, at) + 1}.`],
+      },
+    };
   }
 
   // The drive: along the street from each door they could find to the next.

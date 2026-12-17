@@ -20,6 +20,32 @@ import { t } from '../lib/i18n.js';
 export const stopTitle = (stop) => `${stop.farm.name} · ${stop.place.name || t('Sin ubicación')}`;
 
 /**
+ * What a driver is told about people who have food today and are in no
+ * libreta — and so on no van's list, this one's included (`unplacedOf`): what
+ * it is, where, and what to do about it. Null when there is nobody.
+ *
+ * @param {{ farm: string, place: string, people: number }[]} list
+ * @returns {null | { head: string, where: string, tail: string }}
+ */
+export function unplacedWords(list) {
+  if (!list?.length) return null;
+  const people = (n) => (n === 1 ? t('1 persona') : t('{n} personas', { n }));
+  const places = list.filter((one) => one.farm);
+  const loose = list.filter((one) => !one.farm).reduce((n, one) => n + one.people, 0);
+  const head = [
+    places.length === 1 ? t('1 ubicación con pedido hoy no está en ninguna libreta') : '',
+    places.length > 1 ? t('{n} ubicaciones con pedido hoy no están en ninguna libreta', { n: places.length }) : '',
+    loose === 1 ? t('1 persona con pedido hoy no tiene farma') : '',
+    loose > 1 ? t('{n} personas con pedido hoy no tienen farma', { n: loose }) : '',
+  ].filter(Boolean).join(' · ');
+  return {
+    head,
+    where: places.map((one) => `${one.farm} · ${one.place || t('Sin ubicación')} (${people(one.people)})`).join(', '),
+    tail: t('Ninguna camioneta lo lleva. Avisa a la cocina antes de salir.'),
+  };
+}
+
+/**
  * Writes a reading as a stop's point, and says so.
  *
  * The screen is not kept waiting for the network: the point is on the phone

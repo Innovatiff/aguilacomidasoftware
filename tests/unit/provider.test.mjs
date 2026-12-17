@@ -23,7 +23,7 @@ globalThis.localStorage = {
 };
 
 const sent = [];          // every question: { url, form }
-let net = { down: false, lost: [] };
+let net = { down: false, lost: [], cut: [], broken: [] };
 globalThis.fetch = async (url, how = {}) => {
   const form = new URLSearchParams(how.body || '');
   sent.push({ url: String(url), form });
@@ -36,13 +36,14 @@ globalThis.fetch = async (url, how = {}) => {
       ok: true, status: 200, headers: { get: () => (no ? 'text/plain' : 'image/jpeg') }, json: async () => no,
     };
   }
-  const body = String(url).includes('/Route_World/solve') ? fakeSolve(form, { lost: net.lost }) : fakeAbout(token);
+  const body = String(url).includes('/Route_World/solve') ? fakeSolve(form, { lost: net.lost, cut: net.cut, broken: net.broken }) : fakeAbout(token);
   return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => body };
 };
 
 const provider = await import('../../js/data/map-provider.js');
 const {
-  useMapSetup, mapKey, askRoute, roadBetween, roadTried, roadCosts, forgetRoads, asksLeft, checkMapKey, daysLeft, PER_DAY,
+  useMapSetup, mapKey, askRoute, askDrive, roadBetween, roadTried, roadCosts, forgetRoads, asksLeft, checkMapKey, daysLeft,
+  PER_DAY, MEND_MOST,
 } = provider;
 const { anyMatrix, knownMatrix, measureDrives, canAskRoads } = await import('../../js/data/roads.js');
 const {
@@ -59,7 +60,7 @@ function fresh({ key = GOOD_KEY } = {}) {
   forgetRoads();
   store.clear();
   sent.length = 0;
-  net = { down: false, lost: [] };
+  net = { down: false, lost: [], cut: [], broken: [] };
   useMapSetup(key ? { esriKey: key, expires: '2027-12-01', credit: CREDIT } : null);
 }
 
@@ -159,18 +160,173 @@ test('two doors a few steps apart go out as one place, and have no road between 
   assert.ok(answer.legs[2]);
 });
 
-test('no road to a place is remembered for the day, so it is not asked about again and again', async () => {
+/** How many places each question went out with. */
+const sizes = () => sent.map((one) => JSON.parse(one.form.get('stops')).features.length);
+/** A row of doors a kilometre or so apart, going north. */
+const row = (n) => Array.from({ length: n }, (unused, i) => ({ lat: 42.06 + i * 0.011, lng: -82.61 - (i % 3) * 0.004 }));
+
+test('a stretch that came back empty is asked for by itself, once — and then it is a stretch with no road', async () => {
   fresh();
   const lost = { lat: 42.2, lng: -82.9 };
   net.lost = [[lost.lat, lost.lng]];
+  // One question does not go after what it did not get…
   const answer = await askRoute([KITCHEN, A, lost]);
   assert.ok(answer.legs[0]);
   assert.equal(answer.legs[1], null);
+  assert.ok(!roadTried(A, lost), 'a gap in a longer drive is not yet "no road": it has not been asked for alone');
+  // …the drive does: the gap alone, once.
+  const mended = await askDrive([KITCHEN, A, lost]);
+  assert.deepEqual(mended, { asked: 1, left: 0 });
+  assert.deepEqual(sizes(), [3, 2]);
   assert.ok(roadTried(A, lost));
+  assert.ok(roadTried(lost, A), 'in either direction');
   assert.ok(!roadTried(KITCHEN, A));
   // A drive made only of what is known or was tried asks nothing.
+  assert.deepEqual(await askDrive([KITCHEN, A, lost]), { asked: 0, left: 0 });
   assert.equal(await measureDrives([KITCHEN, A, lost], [[0, 1, 2]]), false);
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 2);
+});
+
+test('a place their map has no road to is not asked about from every other stop: it is the place, not the stretch', async () => {
+  fresh();
+  const lost = { lat: 42.2, lng: -82.9 };
+  net.lost = [[lost.lat, lost.lng]];
+  // The drive passes through it: one question, and the stretch into it alone. A is somewhere
+  // roads go — the kitchen's road arrives there — so it is `lost` that has none.
+  assert.deepEqual(await askDrive([KITCHEN, A, lost, B, C]), { asked: 2, left: 0 });
+  assert.deepEqual(sizes(), [5, 2]);
+  assert.ok(roadBetween(KITCHEN, A) && roadBetween(B, C));
+  assert.ok(roadTried(A, lost) && roadTried(lost, B), 'the stretch out of it was never asked for: there is no need');
+  // Another morning, another order: nothing to or from it is asked for.
+  assert.ok(roadTried(C, lost) && roadTried(lost, D));
+  assert.deepEqual(await askDrive([KITCHEN, C, lost, D]), { asked: 1, left: 0 });
+  assert.deepEqual(sizes(), [5, 2, 2], 'one question, and only as far as a road can be had: the kitchen to C');
+  assert.ok(roadBetween(KITCHEN, C));
+  assert.equal(roadBetween(C, D), null, 'C → D is not a stretch of that drive');
+});
+
+test('one place nothing drives to and the whole drive has «no solution»: it is asked for in halves until that one stretch is found', async () => {
+  fresh();
+  const doors = row(12);
+  const drive = [KITCHEN, ...doors, KITCHEN];             // 13 stretches
+  const dead = doors[7];
+  net.cut = [[dead.lat, dead.lng]];
+
+  // As it was: one question, no answer, and not one road for the day's forty stops.
+  await assert.rejects(askRoute(drive), (error) => error.kind === 'noroute');
+  assert.equal(roadBetween(KITCHEN, doors[0]), null);
+  assert.ok(!roadTried(KITCHEN, doors[0]), 'and a drive with no answer says nothing about any one stretch of it');
+
+  sent.length = 0;
+  const mended = await askDrive(drive);
+  assert.equal(mended.left, 0);
+  assert.ok(mended.asked <= 10, `${mended.asked} questions`);
+  assert.equal(sent.length, mended.asked);
+  // Every stretch has its road but the two that touch that door.
+  drive.slice(0, -1).forEach((from, i) => {
+    const to = drive[i + 1];
+    const touches = from === dead || to === dead;
+    assert.equal(!!roadBetween(from, to), !touches, `stretch ${i}`);
+    assert.equal(roadTried(from, to), touches, `stretch ${i} tried`);
+  });
+  assert.ok(sent.every((one) => one.form.get('findBestSequence') === 'false'), 'in the order driven, every piece of it');
+
+  // The same drive again — tomorrow morning, or the app opened a second time: nothing is asked.
+  sent.length = 0;
+  assert.deepEqual(await askDrive(drive), { asked: 0, left: 0 });
+  assert.equal(sent.length, 0);
+});
+
+test('what has no road is written down on the phone, and asked about again only days later', async () => {
+  fresh();
+  const dead = { lat: 42.2, lng: -82.9 };
+  net.cut = [[dead.lat, dead.lng]];
+  await askDrive([KITCHEN, A, dead, B]);
+  const marks = JSON.parse(store.get('aguila.roads.none'));
+  assert.equal(Object.keys(marks.pairs).length, 1, 'the one stretch asked for alone');
+  assert.equal(Object.keys(marks.lost).length, 1, 'and the place it could not reach');
+  assert.equal(JSON.stringify(marks).includes('42.2'), true);
+
+  // The app closed and opened: another copy of this file, the same phone.
+  const again = await import('../../js/data/map-provider.js?opened-again');
+  again.useMapSetup({ esriKey: GOOD_KEY });
+  assert.ok(again.roadTried(A, dead) && again.roadTried(dead, B));
+  assert.ok(again.roadBetween(KITCHEN, A), 'with the roads it had');
+  sent.length = 0;
+  assert.deepEqual(await again.askDrive([KITCHEN, A, dead, B]), { asked: 0, left: 0 });
+  assert.equal(sent.length, 0);
+
+  // Three days on, their map may have changed: it is asked about again.
+  const later = Date.now() + 73 * 3600000;
+  const clock = Date.now;
+  Date.now = () => later;
+  try {
+    const then = await import('../../js/data/map-provider.js?days-later');
+    then.useMapSetup({ esriKey: GOOD_KEY });
+    assert.ok(!then.roadTried(A, dead));
+  } finally { Date.now = clock; }
+});
+
+test('an answer that is neither a road nor a reason: the rest of the drive still gets its roads, and that stretch is asked again the same day', async () => {
+  fresh();
+  const odd = { lat: 42.0951, lng: -82.6409 };
+  net.broken = [[odd.lat, odd.lng]];
+  const mended = await askDrive([KITCHEN, A, B, odd, C, D]);
+  assert.equal(mended.left, 0);
+  assert.ok(roadBetween(KITCHEN, A) && roadBetween(A, B) && roadBetween(C, D));
+  assert.ok(roadTried(B, odd) && roadTried(odd, C));
+  // They could not say — which is not "there is no road". Not three days: a few hours.
+  assert.ok(!roadTried(odd, D), 'and nothing is concluded about the place itself');
+  const marks = JSON.parse(store.get('aguila.roads.none'));
+  assert.equal(Object.keys(marks.lost).length, 0);
+  const longest = Math.max(...Object.values(marks.pairs)) - Date.now();
+  assert.ok(longest > 5 * 3600000 && longest <= 6 * 3600000 + 1000, `${Math.round(longest / 3600000)} h`);
+  // Their server is itself again: asked that afternoon, the two stretches have their roads.
+  net.broken = [];
+  const clock = Date.now;
+  const later = Date.now() + 7 * 3600000;
+  Date.now = () => later;
+  try {
+    sent.length = 0;
+    assert.deepEqual(await askDrive([KITCHEN, A, B, odd, C, D]), { asked: 1, left: 0 });
+    assert.deepEqual(sizes(), [3], 'B, that place, C: the two stretches, in one question');
+    assert.ok(roadBetween(B, odd) && roadBetween(odd, C));
+  } finally { Date.now = clock; }
+});
+
+test('a drive is asked about in so many questions at a time and no more; what is left is said', async () => {
+  fresh();
+  // Every second door is one their map has no road to: a gap each, each asked for alone.
+  const doors = row(12);
+  net.lost = doors.filter((unused, i) => i % 2 === 1).map((door) => [door.lat, door.lng]);
+  const first = await askDrive(doors, { most: 3 });
+  assert.equal(first.asked, 3);
+  assert.ok(first.left > 0);
+  assert.equal(sent.length, 3);
+  const rest = await askDrive(doors);
+  assert.equal(rest.left, 0);
+  assert.ok(sent.length <= MEND_MOST, `${sent.length} questions in all`);
+  // And with the day's ceiling reached, it stops where it is and says why.
+  fresh();
+  store.set('aguila.roads.asked', JSON.stringify({ day: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto' }).format(new Date()), n: PER_DAY }));
+  if (asksLeft() === 0) await assert.rejects(askDrive([KITCHEN, A, B]), (error) => error.kind === 'cap');
+});
+
+test('the road from wherever a van happens to be is drawn and forgotten: nothing of it is kept', async () => {
+  fresh();
+  const van = { lat: 42.0611, lng: -82.6093 };
+  const answer = await askRoute([van, A], { kept: false });
+  assert.ok(answer.legs[0]?.path.length >= 2 && answer.legs[0].m > 0);
+  assert.deepEqual(answer.legs[0].path[0], [van.lat, van.lng], 'it starts at the van');
+  assert.equal(roadBetween(van, A), null);
+  assert.equal(store.has('aguila.roads.v1'), false);
+  assert.equal(JSON.parse(store.get('aguila.roads.asked')).n, 1, 'it is a question like any other, and counted');
+  // …and one that finds no road says nothing about the stop for the next morning.
+  const dead = { lat: 42.2, lng: -82.9 };
+  net.cut = [[dead.lat, dead.lng]];
+  await assert.rejects(askRoute([van, dead], { kept: false }), (error) => error.kind === 'noroute');
+  assert.ok(!roadTried(van, dead));
+  assert.equal(store.has('aguila.roads.none'), false);
 });
 
 test('a key that is not theirs, a key that may not, and no signal are told apart — and none of them breaks anything', async () => {
@@ -303,6 +459,23 @@ test('two stops saved at the same spot do not make a measured route "partly esti
   assert.equal(pick.source, 'road');
   const twins = [pick.keys.indexOf('a'), pick.keys.indexOf('a2')];
   assert.equal(Math.abs(twins[0] - twins[1]), 1, 'and the two are visited one after the other');
+});
+
+test('«Buscar el mejor orden» with a stop nothing drives to: the rest is measured, in a handful of questions', async () => {
+  fresh();
+  const dead = { lat: 42.0951, lng: -82.6409 };
+  net.cut = [[dead.lat, dead.lng]];
+  const stops = [stop('a', A), stop('d', D), stop('x', dead), stop('b', B), stop('c', C)];
+  const problem = routeProblem(stops, KITCHEN);
+  const how = { start: problem.start, roundTrip: true };
+  let pick = suggestRoute(stops, KITCHEN, await anyMatrix(problem.points), { roundTrip: true });
+  for (let round = 0; round < 5; round += 1) {
+    if (!await measureDrives(problem.points, [driveOf(problem.current, how), driveOf(pick.indexes, how)])) break;
+    pick = suggestRoute(stops, KITCHEN, await anyMatrix(problem.points), { roundTrip: true });
+  }
+  assert.equal(pick.source, 'mixed', 'by road, with the stretches to that one stop estimated — and said so');
+  assert.ok(roadBetween(KITCHEN, A) || roadBetween(A, B) || roadBetween(B, C), 'the roads that exist were measured');
+  assert.ok(sent.length <= 16, `${sent.length} questions`);
 });
 
 test('an order with a stretch nobody could measure says "partly estimated", never "by road"', async () => {
