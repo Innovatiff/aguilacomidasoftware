@@ -27,6 +27,8 @@ import { DEFAULT_GRACE_DAYS } from '../lib/billing.js';
 import { formatDayLong, today, WEEKDAYS_SHORT, capitalize } from '../lib/dates.js';
 import { errorText } from '../firebase.js';
 import { t } from '../lib/i18n.js';
+import { caja } from '../lib/mode.js';
+import { allowed } from '../data/station.js';
 
 export function renderFarmDetail(context) {
   const farmId = context.params.id;
@@ -59,9 +61,12 @@ export function renderFarmDetail(context) {
         label: t('Editar rancho'), onClick: () => go(`/farms/${farmId}/edit`),
       })],
       body: body(),
-      fab: h('button.fab', {
-        type: 'button', onclick: () => go(`/clients/new?farm=${farmId}`),
-      }, icon('userPlus'), t('Cliente')),
+      // On a caja, only while the office leaves «Nuevo cliente» switched on there.
+      fab: allowed('newClient')
+        ? h('button.fab', {
+            type: 'button', onclick: () => go(`/clients/new?farm=${farmId}`),
+          }, icon('userPlus'), t('Cliente'))
+        : null,
     });
   }
 
@@ -77,7 +82,8 @@ export function renderFarmDetail(context) {
           label: t('Adeudo'), value: money(stats.balance, { round: true }),
           tone: stats.balance > 0 ? 'bad' : 'ok',
           foot: stats.balance > 0 ? t('Suma de sus clientes') : t('Al corriente'),
-          onClick: () => go('/billing'),
+          // Cobranza is the office's; on a caja the figure is only a figure.
+          onClick: caja() ? undefined : () => go('/billing'),
         }),
       ]),
       locationsCard(),
@@ -121,9 +127,11 @@ export function renderFarmDetail(context) {
     const places = farm.locations || [];
 
     return h('div.stack.stack-3',
-      sectionLabel(t('Ubicaciones'), h('button.btn.btn--quiet.btn--sm', {
-        type: 'button', onclick: newLocation,
-      }, icon('plus'), t('Agregar'))),
+      sectionLabel(t('Ubicaciones'), allowed('newPlace')
+        ? h('button.btn.btn--quiet.btn--sm', {
+            type: 'button', onclick: newLocation,
+          }, icon('plus'), t('Agregar'))
+        : null),
 
       places.length
         ? list(places.map((place) => {
@@ -152,8 +160,12 @@ export function renderFarmDetail(context) {
             ? t('Registra a la gente que come en este rancho.')
             : t('Primero agrega una ubicación; nadie puede registrarse sin un lugar donde está.'),
           action: (farm.locations || []).length
-            ? button(t('Registrar cliente'), { icon: 'userPlus', onClick: () => go(`/clients/new?farm=${farmId}`) })
-            : button(t('Agregar ubicación'), { icon: 'plus', onClick: newLocation }),
+            ? (allowed('newClient')
+              ? button(t('Registrar cliente'), { icon: 'userPlus', onClick: () => go(`/clients/new?farm=${farmId}`) })
+              : null)
+            : (allowed('newPlace')
+              ? button(t('Agregar ubicación'), { icon: 'plus', onClick: newLocation })
+              : null),
         }));
     }
 
@@ -169,9 +181,11 @@ export function renderFarmDetail(context) {
     if (orphans.length) groups.push({ name: t('Sin ubicación'), rows: orphans, orphan: true });
 
     return h('div.stack.stack-4',
-      sectionLabel(t('Clientes · {count}', { count: roster.length }), h('button.btn.btn--quiet.btn--sm', {
-        type: 'button', onclick: () => go(`/clients/new?farm=${farmId}`),
-      }, icon('plus'), t('Nuevo'))),
+      sectionLabel(t('Clientes · {count}', { count: roster.length }), allowed('newClient')
+        ? h('button.btn.btn--quiet.btn--sm', {
+            type: 'button', onclick: () => go(`/clients/new?farm=${farmId}`),
+          }, icon('plus'), t('Nuevo'))
+        : null),
 
       groups.map((group) => h('div.stack.stack-2',
         h('div.row.row--between', { style: { padding: '0 2px' } },
@@ -243,10 +257,12 @@ export function renderFarmDetail(context) {
           ? t('{clients} en esta ubicación.', { clients: plural(here.length, 'cliente registrado', 'clientes registrados') })
           : t('Todavía no hay nadie en esta ubicación.')),
 
-        button(t('Registrar cliente aquí'), {
-          variant: 'primary', block: true, icon: 'userPlus',
-          onClick: () => { close(); go(`/clients/new?farm=${farmId}&location=${place.id}`); },
-        }),
+        allowed('newClient')
+          ? button(t('Registrar cliente aquí'), {
+              variant: 'primary', block: true, icon: 'userPlus',
+              onClick: () => { close(); go(`/clients/new?farm=${farmId}&location=${place.id}`); },
+            })
+          : null,
         button(t('Cambiar el nombre'), {
           variant: 'ghost', block: true, icon: 'edit',
           onClick: async () => {

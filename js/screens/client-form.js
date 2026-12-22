@@ -12,6 +12,11 @@
  * is optional: most workers do not have one on the day they are registered, and
  * a roster that cannot be built is worse than one where some people cannot log
  * in yet.
+ *
+ * On one of the store's cajas the form is the same, less what a caja's
+ * account cannot do — the address that opens the person's app, bringing a
+ * balance over from the paper notebook, deleting a file — and with what the
+ * office switched off for that caja shown and not changeable (`gate`).
  */
 
 import { h, mount } from '../lib/dom.js';
@@ -47,6 +52,11 @@ import {
 import { money, plural } from '../lib/format.js';
 import { errorText } from '../firebase.js';
 import { t } from '../lib/i18n.js';
+import { caja } from '../lib/mode.js';
+import { allowed, journal } from '../data/station.js';
+
+/** A status, as the shift's journal says it — in Spanish, as everything kept is. */
+const STATUS_SAID = { active: 'Activo', paused: 'En pausa', inactive: 'Inactivo' };
 
 export async function renderClientForm(context) {
   const clientId = context.params.id;
@@ -97,6 +107,19 @@ export async function renderClientForm(context) {
   let pending = [];
 
   const farm = () => farmById(model.farmId);
+
+  /**
+   * A part of the form that changes something the office switched off for
+   * this caja (Cajas → «Qué puede hacer»): shown as it is, and not
+   * changeable. Only when editing — registering somebody is one switch of its
+   * own, and a new person has to be given a plan and a week. In the office
+   * nothing is ever switched off, and the control is handed back as it came.
+   */
+  const gate = (key, control) => (isNew || allowed(key)
+    ? control
+    : h('fieldset.lockset', { disabled: true },
+        control,
+        h('p.lockset__why', icon('lock'), t('Apagado en esta caja: este cambio lo hace la oficina.'))));
 
   const draw = () => screen({
     title: isNew ? t('Nuevo cliente') : t('Editar cliente'),
@@ -255,6 +278,13 @@ export async function renderClientForm(context) {
       if (isNew) {
         const { id, email } = await createClient(model, farm(), author);
         await ensureConversation({ id, name: model.name });
+        // On a caja, for its corte. (Nothing, in the office.)
+        journal({
+          k: 'newClient',
+          what: 'Nuevo cliente',
+          who: ['Cliente dado de alta', model.name, farm()?.name, findLocation(farm(), model.locationId)?.name]
+            .filter(Boolean).join(' · '),
+        });
         toastOk(t('Cliente registrado'));
 
         // With the names the record was saved with: the first bill and the
@@ -271,7 +301,9 @@ export async function renderClientForm(context) {
         // while their file is open and the notebook is in hand — is the only
         // moment the balance realistically gets carried over.
         if (chargeFor(fresh, store.pricing)) {
-          const brought = await offerOpeningBalance(fresh, author);
+          // What somebody owed in the paper notebook is brought over at the
+          // office, with the notebook in hand; at a caja they simply start.
+          const brought = caja() ? { issued: 0, startedOn: '' } : await offerOpeningBalance(fresh, author);
           const carried = brought.issued;
           // Brought over from the notebook: they were eating here before
           // today, and the sheet has moved their first day back to say so.
@@ -324,6 +356,11 @@ export async function renderClientForm(context) {
             original.email, farm());
           // Which fortnights are theirs, and at what price, comes from these.
           if (BILLING_FIELDS.some((key) => changed.has(key))) forgetPendingBills();
+          // A pause is not a line of Movimientos — it has its own record — so
+          // on a caja it is said on the shift's journal here.
+          if (changed.has('status')) {
+            journal({ k: 'status', what: 'Pausar o reactivar', who: `${STATUS_SAID[model.status] || model.status} · ${model.name}` });
+          }
         }
         toastOk(t('Cambios guardados'));
         go(`/clients/${clientId}`, { replace: true });
@@ -417,7 +454,9 @@ export async function renderClientForm(context) {
             oninput: (e) => update({ phone: e.target.value }),
           }),
         }),
-        field({
+        // Which address opens whose app is the office's to say: a caja's
+        // account cannot write it (firestore.rules), so the box is not there.
+        caja() ? null : field({
           label: t('Correo para la app'),
           hint: t('Opcional. Con este correo entra a su app y ve su entrega y su cuenta. Si todavía no tiene, déjalo vacío.'),
           error: errors.email,
@@ -432,7 +471,7 @@ export async function renderClientForm(context) {
         fieldGroup({
           label: t('No puede comer'),
           hint: t('Alergias y lo que no puede llevar su comida. Sale en la pantalla de empaque, en rojo, y en la lista de clientes. Nunca se imprime en la etiqueta: eso viaja pegado a una caja.'),
-          control: tagEditor(),
+          control: gate('diet', tagEditor()),
         }),
 
         fieldGroup({
@@ -455,7 +494,7 @@ export async function renderClientForm(context) {
           label: t('Plan'),
           error: errors.mealsPerDay,
           hint: t('Cuántas comidas lleva al día. De ahí sale lo que paga por {period}.', { period: t(periodWord(model)) }),
-          control: planPicker(),
+          control: gate('meals', planPicker()),
         }),
 
         // Not `field`: the week has a stepper on every row, and a <label>
@@ -464,7 +503,7 @@ export async function renderClientForm(context) {
           label: t('Su semana'),
           error: errors.deliveryDays,
           hint: t('Los días que recibe y cuántas comidas cada día. El precio se ajusta solo.'),
-          control: weekEditor(),
+          control: gate('week', weekEditor()),
         }),
         field({
           label: t('¿Desde cuándo come aquí?'),
@@ -485,20 +524,20 @@ export async function renderClientForm(context) {
         field({
           label: t('¿Cada cuánto paga?'),
           hint: t('Algunos cobran por semana y prefieren pagar por semana. Es la misma comida y el mismo precio por plato — sólo cambia cada cuándo se cobra.'),
-          control: select({
+          control: gate('cycle', select({
             value: String(payEveryOf(model)),
             options: [
               { value: String(PAY_EVERY.FORTNIGHT), label: t('Cada quincena — 14 días') },
               { value: String(PAY_EVERY.WEEK), label: t('Cada semana — 7 días') },
             ],
             onchange: (e) => updateAndRedraw({ payEvery: Number(e.target.value) }),
-          }),
+          })),
         }),
         field({
           label: t('Día de pago'),
           error: errors.cycleAnchor,
           hint: cycleHint(),
-          control: input({
+          control: gate('cycle', input({
             type: 'date',
             id: 'client-payday',
             value: model.cycleAnchor || payDayOnOrAfter(today()),
@@ -516,12 +555,12 @@ export async function renderClientForm(context) {
                 refreshCycleHint();
               },
             }),
-          }),
+          })),
         }),
         lastDayField(),
         field({
           label: t('Estado'),
-          control: select({
+          control: gate('status', select({
             value: model.status,
             options: [
               { value: 'active', label: t('Activo — recibe comida') },
@@ -529,7 +568,7 @@ export async function renderClientForm(context) {
               { value: 'inactive', label: t('Inactivo — ya no come aquí') },
             ],
             onchange: (e) => update({ status: e.target.value }),
-          }),
+          })),
         }),
         h('div', { id: 'client-preview' }, previewCard()))),
 
@@ -579,7 +618,7 @@ export async function renderClientForm(context) {
       label: t('Último día que se le sirve'),
       error: errors.endsOn,
       hint: t('Sólo cuando ya se sabe que se va: "pagó y se queda hasta el jueves". Desde el día siguiente deja de aparecer en la libreta y no se le factura. Déjalo vacío si sigue.'),
-      control: h('div.stack.stack-2',
+      control: gate('lastDay', h('div.stack.stack-2',
         input({
           type: 'date',
           value: model.endsOn || '',
@@ -596,7 +635,7 @@ export async function renderClientForm(context) {
               variant: 'soft', size: 'sm',
               onClick: () => updateAndRedraw({ endsOn: addDays(today(), days) }),
             })),
-          none)),
+          none))),
     });
   }
 
@@ -878,7 +917,9 @@ export async function renderClientForm(context) {
       icon: 'farm',
       title: t('Primero registra un rancho'),
       text: t('Los clientes viven dentro de un rancho y de una de sus ubicaciones, así que el rancho va primero.'),
-      action: button(t('Registrar rancho'), { icon: 'plus', onClick: () => go('/farms/new') }),
+      action: allowed('newFarm')
+        ? button(t('Registrar rancho'), { icon: 'plus', onClick: () => go('/farms/new') })
+        : null,
     }));
   }
 
@@ -893,9 +934,14 @@ export async function renderClientForm(context) {
   const saved = () => store.clients.find((one) => one.id === clientId) || opened;
 
   function dangerZone() {
+    // On a caja: the pause, while the office leaves it switched on there —
+    // and never the delete, which is the office's (firestore.rules).
+    const pauses = allowed('status');
+    if (caja() && !pauses) return null;
+
     return h('div.stack.stack-3', { style: { marginTop: '8px' } },
       sectionLabel(t('Zona delicada')),
-      saved().status === 'active'
+      !pauses ? null : saved().status === 'active'
         ? button(t('Poner en pausa'), {
             variant: 'ghost', block: true, icon: 'pause',
             onClick: async () => {
@@ -906,6 +952,7 @@ export async function renderClientForm(context) {
               })) return;
               try {
                 await setClientStatus(clientId, 'paused', saved());
+                journal({ k: 'status', what: 'Pausar o reactivar', who: `${STATUS_SAID.paused} · ${model.name}` });
                 toastOk(t('Cliente en pausa'));
                 go(`/clients/${clientId}`);
               } catch (error) { toastBad(errorText(error)); }
@@ -916,12 +963,13 @@ export async function renderClientForm(context) {
             onClick: async () => {
               try {
                 await setClientStatus(clientId, 'active', saved());
+                journal({ k: 'status', what: 'Pausar o reactivar', who: `${STATUS_SAID.active} · ${model.name}` });
                 toastOk(t('Cliente reactivado'));
                 go(`/clients/${clientId}`);
               } catch (error) { toastBad(errorText(error)); }
             },
           }),
-      button(t('Eliminar cliente'), {
+      caja() ? null : button(t('Eliminar cliente'), {
         variant: 'danger-soft', block: true, icon: 'ban',
         onClick: async () => {
           if (!await confirm({

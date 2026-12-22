@@ -36,6 +36,7 @@ import { mealsOn, extrasOf } from '../lib/pricing.js';
 import { money, plural } from '../lib/format.js';
 import { formatDayShort, WEEKDAYS_SHORT } from '../lib/dates.js';
 import { t } from '../lib/i18n.js';
+import { caja } from '../lib/mode.js';
 
 /**
  * Two words, and only two.
@@ -75,9 +76,18 @@ export function renderNotebook() {
         })),
       body: failure
         ? h('div.page__inner', dataErrorCard(failure.error, { onRetry: () => startStore() }))
-        : store.loaded.clients && store.loaded.farms ? pages() : skeletonRows(6),
+        : ready() ? pages() : skeletonRows(6),
     });
   };
+
+  /*
+   * The people and the farms — and, on one of the store's cajas, the recent
+   * payments too. The office reads those from the moment it opens; a caja
+   * reads them the first time this page is opened there (`wantRecentReceipts`
+   * in js/data/store.js), and until they are in the book waits rather than
+   * say «Sin pagos registrados» about somebody who paid yesterday.
+   */
+  const ready = () => store.loaded.clients && store.loaded.farms && (!caja() || store.loaded.receipts);
 
   /** Redraws only the book, so typing never steals focus from the box. */
   function redraw() {

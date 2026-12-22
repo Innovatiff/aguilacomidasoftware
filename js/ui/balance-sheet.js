@@ -27,6 +27,7 @@ import { balanceOf, invoiceTitle, isCharge, round2 } from '../lib/billing.js';
 import { money, moneyFull } from '../lib/format.js';
 import { errorText } from '../firebase.js';
 import { t, tx, inSpanish } from '../lib/i18n.js';
+import { station } from '../data/station.js';
 
 /**
  * Reasons that save typing, not reasons that stand in for it.
@@ -53,7 +54,9 @@ export function openBalanceSheet({ client, invoices = [], author }) {
     build: (close) => {
       let target = String(balance);
       let note = '';
-      let tell = true;
+      // Telling the client is a message in their chat, and the chats are the
+      // office's: on a caja it is neither offered nor sent.
+      let tell = !station.caja;
       let busy = false;
 
       const submit = h('button.btn.btn--primary.btn--block.btn--lg', { type: 'submit' });
@@ -211,7 +214,7 @@ export function openBalanceSheet({ client, invoices = [], author }) {
       after,
       plan,
 
-      switchRow(t('Avisarle por mensaje'), {
+      station.caja ? null : switchRow(t('Avisarle por mensaje'), {
         checked: tell,
         hint: t('Le llega a su app con el saldo nuevo y el motivo.'),
         onChange: (value) => { tell = value; },

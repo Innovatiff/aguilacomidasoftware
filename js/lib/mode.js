@@ -9,10 +9,13 @@
  *
  * And a third that runs only a part of it:
  *
- *   caja.html     one of the store's cajas — the counter's screen (Acción
- *                 rápida) and nothing of the office, behind the caja's PIN.
- *                 Its own entry (js/caja/main.js): the panel's screens are not
- *                 loaded there at all.
+ *   caja.html     one of the store's cajas, behind the caja's PIN — its
+ *                 own Inicio (the shift), the libreta, the ranchos, the
+ *                 clients and the Programador, and the counter's screen
+ *                 (Acción rápida). Its own entry (js/caja/main.js): those five
+ *                 are the panel's own screens, each leaving out what is the
+ *                 office's (`caja()`); the rest of the panel is not loaded
+ *                 there at all.
  *
  * The kitchen door opens on the keypad, has no panel navigation at all, and
  * puts Empacar at the top of the menu. Everything else is identical, because

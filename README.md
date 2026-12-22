@@ -25,7 +25,7 @@ cada dos semanas. Antes no se llevaba registro de nada. Este panel registra:
 | **Restricciones** | lo que cada quien no puede comer — *sin pollo*, *sin espagueti*. Se ven en la lista sin abrir a nadie, y en la ruta junto a su nombre |
 | **Cobro** | ciclos de 14 días, **una factura por persona**, pagos y saldos, agrupados por rancho |
 | **Caja** | cobrar en la tienda: buscar a la persona, cobrar, y su **recibo con folio** le aparece en su app al momento |
-| **Cajas** | cada caja de la tienda con **su propia app** (`/caja`) y **su PIN**: el mostrador y nada de la oficina. Se bloquea en los descansos y al cerrar el turno imprime su **corte** — lo cobrado, cuántos pagos y cuántos clientes pagaron |
+| **Cajas** | cada caja de la tienda con **su propia app** (`/caja`) y **su PIN**: su Inicio con el turno de esa caja, la Libreta, los Ranchos, los Clientes, el Programador y el mostrador (*Acción rápida*) — y nada más de la oficina. Se bloquea en los descansos y al cerrar el turno imprime su **corte** — lo cobrado, cuántos pagos y cuántos clientes pagaron |
 | **Mensajes** | un hilo por cliente, con avisos automáticos de pagos y problemas |
 
 **Por qué el rancho va primero.** Nadie come «en Mucci Farms»: come en Casa 1 de
@@ -2714,6 +2714,151 @@ hasta entonces. Y *Ver la ruta* y *Armar la ruta* no cambiaron.
   cuesta el camino a las demás, el camino desde la camioneta, y las siete
   paradas del día —tres sin punto— entregadas una por una.
 
+### Versión 98: cada caja con cinco menús, y su Inicio es el turno
+
+Hasta ahora una caja era el mostrador (*Acción rápida*) y el Programador, y
+nada más. La oficina pidió que quien atiende una caja tenga más a la mano, y
+dijo exactamente qué: **cinco menús —Inicio, Libreta, Ranchos, Clientes y
+Programador—**, un Inicio sencillo con el turno de esa caja, un botón de
+*Acción rápida* en ese Inicio, y **nada cambiado en el panel de la oficina**.
+
+#### Qué tiene una caja ahora
+
+Después del PIN la caja abre en su **Inicio**, con el menú de la oficina a la
+izquierda —los mismos nombres, los mismos iconos, el mismo orden— pero sólo
+con sus cinco lugares:
+
+| Menú | Qué es en una caja |
+|---|---|
+| **Inicio** | el turno abierto en *esa* caja: lo cobrado, en efectivo y en otras formas de pago, desde qué hora; cuántos pagos, cuántos clientes pagaron, el efectivo que debe haber y los otros movimientos; el botón **Acción rápida**; un menú sencillo (libreta, ranchos, buscar un cliente, registrar un cliente, programar un cambio); los pagos del turno, cómo pagaron y todo lo demás que se hizo |
+| **Libreta** | la misma de la oficina |
+| **Ranchos** | los mismos: sus ubicaciones, su gente, sus condiciones |
+| **Clientes** | la lista y la ficha de cada persona |
+| **Programador** | el mismo |
+
+*Acción rápida* —la pantalla del mostrador— se abre desde Inicio y tiene
+arriba un botón **Inicio** para volver. Al pie del menú, en todas las
+pantallas, está quién atiende («María · Caja 1») y los dos botones de una
+caja: **Bloquear** y **Cerrar turno**; los dos están también al final del
+Inicio.
+
+**Lo que el Inicio de una caja no tiene**, porque es el negocio y eso es de
+la oficina: *Por cobrar*, los cuatro cuadros (*Cobrado hoy*, *Clientes
+activos*, *Al corriente*, *Vencidos*), el aviso de facturas vencidas, la
+gráfica de lo cobrado por día, *Cómo va la cartera* y *Quién debe*. Todo lo
+que dice sale del turno de esa caja —sus recibos y su bitácora—, que es lo
+mismo que ya decía la franja «Cobrado en este turno» del mostrador y lo que
+imprime el corte. En una caja a la que la oficina le pide **contar el
+efectivo al cerrar**, el Inicio tampoco dice cuánto debe haber en el cajón:
+el conteo sigue siendo a ciegas.
+
+**Lo que Clientes no tiene en una caja:** los avisos de arriba (*facturas
+por emitir*, *clientes con pago vencido* y los otros dos de revisión), los
+tres cuadros (*Activos*, *Deben*, *Al corriente*) y las listas que suman al
+negocio. Quedan cuatro: *Todos*, *En pausa*, *Inactivos* y *Con
+restricciones*. Cada renglón es el mismo de la oficina —con lo que debe esa
+persona y si está vencida— y abre la misma ficha. Arriba, en lugar de
+*Cobrar en la tienda* y *Cobranza*, está el rayo de *Acción rápida*.
+
+**A dónde llega cada PIN.** Uno que empieza a trabajar —el primero del día,
+o el que abre un turno nuevo— llega a Inicio. El que termina un descanso
+vuelve a la pantalla que estaba (el bloqueo tapa, no cierra: sólo se cierra
+lo que estaba a medio preguntar). Y una recarga con la caja abierta vuelve a
+la misma pantalla sin pedir PIN, como antes.
+
+#### La ficha de un cliente, tal cual — menos lo que la cuenta de una caja no puede
+
+La ficha, el formulario, la factura y el recibo son los mismos archivos que
+usa la oficina. En una caja les falta sólo lo que su cuenta no puede hacer en
+la base de datos (las reglas son las de la versión 94; no cambiaron) o lo
+que una caja nunca pudo:
+
+- **Mensajes.** Ni el botón *Mensaje*, ni *Enviar mensaje*, ni *Enviar
+  recordatorio*, ni «Avisarle por mensaje» al agregar una deuda o corregir un
+  saldo: los chats son de la oficina. (Un cobro hecho en una caja tampoco
+  mandaba mensaje; el recibo le llega a su app igual.)
+- **El correo con el que entra a su app.** Se ve, y dice «El correo de acceso
+  lo pone o lo cambia la oficina». El formulario de alta no lo pide.
+- **El cuaderno de papel.** *Registrar un pago anterior* y *Traer saldo del
+  cuaderno* no están, ni la pregunta «¿Ya venía pagando?» al dar de alta: son
+  pagos que no entraron al cajón de esa caja.
+- **Cancelar un pago.** El recibo se puede ver y reimprimir; para cancelarlo
+  dice «Un pago se cancela en la oficina». El mostrador de una caja nunca
+  tuvo cómo deshacer un cobro, y sigue sin tenerlo. Lo mismo *Repartir en sus
+  quincenas* un pago que entró sin internet.
+- **Eliminar** un cliente o un rancho.
+
+Cualquiera de éstas se puede abrir para las cajas si la oficina lo quiere;
+las tres primeras y las dos últimas necesitarían reglas nuevas.
+
+#### Lo que la oficina apagó en una caja, apagado en todas sus pantallas
+
+Los interruptores de *Cajas → Qué puede hacer* dejaron de ser sólo los
+cuadros del mostrador. Con uno apagado, esa caja tampoco tiene el botón en la
+ficha ni en la lista:
+
+| Apagado | Lo que esa caja no tiene |
+|---|---|
+| *Historial de pagos* | el historial de pagos en la ficha |
+| *Cambiar comidas*, *Cambiar días*, *Cambiar periodo*, *No puede comer* | al **editar** a alguien, esa parte del formulario se ve y no se puede cambiar («Apagado en esta caja: este cambio lo hace la oficina») |
+| *Nueva farma*, *Nueva ubicación*, *Nuevo cliente* | los botones de registrar, y sus direcciones |
+| *Pausar o reactivar* | la pausa en la lista, en el formulario y en su zona delicada |
+| *Último día* | *Poner último día*, en la ficha, la lista y el formulario |
+| *Agregar deuda* | *Agregar deuda* y *Quitar esta deuda* |
+| *Corregir saldo* | *Corregir saldo* y *Corregir el monto* de una factura |
+| *Programador* | el menú, el botón de Inicio, *Programar un cambio* en la ficha y los recordatorios |
+
+Si la oficina cambia un interruptor con la caja abierta, el menú y la
+pantalla que está abierta lo siguen en el momento.
+
+#### El corte lo cuenta todo
+
+- **Un cobro hecho desde la ficha o la lista es dinero de esa caja**: su
+  recibo lleva la caja y el turno, igual que uno del mostrador, y entra en lo
+  cobrado, en el efectivo que debe haber y en el corte.
+- **Lo que se hace fuera del mostrador queda en la bitácora del turno**, con
+  las mismas palabras que guarda *Movimientos*: un cambio de comidas, una
+  nota, una ubicación nueva, un cliente dado de alta, una deuda, una pausa,
+  una factura emitida, algo programado. Sale en «Otros movimientos» del
+  Inicio, del cierre y del corte impreso, y en *Movimientos* a nombre de la
+  caja (o de «María · Caja 1»).
+
+**No hay reglas nuevas que publicar.** Todo lo de esta versión cabe en lo que
+la cuenta de una caja ya podía leer y escribir.
+
+#### Para quien mantiene
+
+- `js/caja/main.js`: `TABS`, `registerRoutes()` (las direcciones de una caja;
+  cualquier otra es Inicio), `enterPos({ keep })` (a dónde llega un PIN), el
+  pie del menú (`railFoot`) y `paintTabs()`. `guard()` deja inertes también
+  las hojas abiertas.
+- `js/caja/home.js`: el Inicio de una caja, sumado con `shiftReport`.
+- `js/data/station.js`: `allowed(key)` (en la oficina siempre sí; en una caja,
+  lo que dice su interruptor) y `journal(entry)` (una línea en la bitácora
+  del turno; nada en la oficina, y nada mientras un cuadro del mostrador
+  escribe la suya).
+- Las pantallas compartidas preguntan `caja()` (`js/lib/mode.js`) y
+  `allowed()`; con las dos en «oficina» dibujan lo de siempre. **El panel de
+  la oficina se comparó pantalla por pantalla** con la versión anterior, con
+  los mismos datos: 46 pantallas y hojas —Inicio, Libreta, Ranchos, Clientes
+  con sus menús, fichas, formularios, facturas, recibos, Programador, Acción
+  rápida, Cobranza, Mensajes, Reportes, Cajas, Ajustes—, el mismo marcado en
+  todas.
+- `js/data/invoices.js`: `tillNow(author)` — un cobro lleva la caja de esta
+  computadora aunque la pantalla no la nombre. `js/data/chat.js`: en una caja
+  no se escribe en ningún chat. `js/data/store.js`: en una caja los recibos
+  recientes se leen la primera vez que se abre la Libreta o Clientes
+  (`wantRecentReceipts`) —la Libreta espera a que lleguen antes de decir
+  «Sin pagos registrados» de nadie—, y «Reintentar» ya no la saca de su modo.
+  `js/data/movements.js`: `setMovementEcho`.
+- `js/ui/shell.js`: `configureShell({ foot })` y `setTabHidden`.
+- 167 pruebas de unidad (8 nuevas, `tests/unit/station.test.mjs`: qué puede
+  una caja y qué anota) y `tests/e2e/menus.e2e.mjs` (174 comprobaciones): un
+  día de una caja por los cinco menús, lo que no tiene de la oficina, los
+  interruptores, el bloqueo, el corte, una pantalla de 1024×768, en inglés, y
+  el panel de la oficina con los mismos datos. `caja.e2e.mjs` y
+  `tres-cajas.e2e.mjs` llegan al mostrador por el botón de Inicio.
+
 ---
 
 ## Cómo está organizado
@@ -2721,7 +2866,7 @@ hasta entonces. Y *Ver la ruta* y *Armar la ruta* no cambiaron.
 ```
 index.html            el panel; todo lo demás se monta con JavaScript
 empaque.html          la puerta de la cocina: el mismo código, otra entrada
-caja.html             la puerta de una caja: el mostrador y nada de la oficina
+caja.html             la puerta de una caja: sus cinco menús y el mostrador
 sw.js                 service worker: cachea el shell para trabajar sin señal
 manifest.webmanifest  instalable en el teléfono
 empaque.webmanifest   la app de empaque, con su propio icono y su propio nombre
@@ -2760,7 +2905,8 @@ js/
     store.js          escuchas compartidas del panel
     cajas.js          las cajas, sus computadoras y sus turnos
     station.js        la caja que es esta página, cuando lo es
-  caja/               la app de una caja: arranque, puerta, teclado y cierre
+  caja/               la app de una caja: arranque, puerta, teclado, su Inicio
+                      (el turno) y el cierre
   ui/                 shell, kit de componentes, hojas, chat
     print.js          recibos, reportes y etiquetas, por el diálogo del navegador
     label.js          las etiquetas de 100 × 50 mm: la de cada comida de
@@ -3190,6 +3336,7 @@ haga el trabajo del mostrador y nada más. Ver `tests/rules/README.md`.
 node --test tests/unit/*.test.mjs        # la aritmética de las rutas, el camino aprendido, el proveedor de mapas, el PIN, la lista del service worker, la descripción del mapa que gira, las cajas y la cuenta de un turno, lo que sigue en la semana y las casas de una libreta
 tests/e2e/run.sh caja.e2e.mjs            # las cajas, de punta a punta: la oficina las registra, una computadora se activa, PIN, cobrar, historial, bloqueo, corte
 tests/e2e/run.sh tres-cajas.e2e.mjs      # tres cajas en tres computadoras, y cada persona con su PIN de seis dígitos
+tests/e2e/run.sh menus.e2e.mjs           # los cinco menús de una caja: Inicio, Libreta, Ranchos, Clientes y Programador, lo que no tienen de la oficina, y la oficina igual que antes
 tests/e2e/run.sh entregas.e2e.mjs        # la app de entregas, de punta a punta
 tests/e2e/run.sh descanso.e2e.mjs        # un día sin entregas: domingo, un sábado en que sale una sola libreta, lunes antes de abrir la cocina
 tests/e2e/run.sh mapas.e2e.mjs           # la clave de Esri: satélite, caminos y mejor orden por carretera

@@ -2,6 +2,12 @@
  * A single client: where they are, today's stop, what they owe, how they get
  * into the app, and the terms their farm sets — in that order, because that is
  * the order staff ask.
+ *
+ * The same file on one of the store's cajas, with what a caja's account
+ * cannot do left out: writing to the person's chat, giving or moving the
+ * address that opens their app, and typing in payments from the paper
+ * notebook — all three are the office's. And what the office switched off
+ * for that caja is off here as well (`allowed`).
  */
 
 import { h, mount } from '../lib/dom.js';
@@ -46,7 +52,9 @@ import {
 import { money, moneyFull, plural, phone as fmtPhone, telHref, number } from '../lib/format.js';
 import { clientStatusMeta, paymentMethodMeta } from '../lib/model.js';
 import { errorText } from '../firebase.js';
-import { t, tx } from '../lib/i18n.js';
+import { t, tx, inSpanish } from '../lib/i18n.js';
+import { caja } from '../lib/mode.js';
+import { allowed, journal } from '../data/station.js';
 
 export function renderClientDetail(context) {
   const clientId = context.params.id;
@@ -88,7 +96,8 @@ export function renderClientDetail(context) {
       backTo: client.farmId ? `/farms/${client.farmId}` : '/clients',
       tab: 'clients',
       actions: [
-        topbarButton('chat', { label: t('Mensajes'), onClick: openChat }),
+        // The messages are the office's: a caja has no chat to open.
+        caja() ? null : topbarButton('chat', { label: t('Mensajes'), onClick: openChat }),
         topbarButton('edit', { label: t('Editar'), onClick: () => go(`/clients/${clientId}/edit`) }),
       ],
       body: body(),
@@ -188,13 +197,15 @@ export function renderClientDetail(context) {
         model.phone
           ? h('a.btn.btn--ghost.btn--sm', { href: telHref(model.phone) }, icon('phone'), t('Llamar'))
           : null,
-        button(t('Mensaje'), { variant: 'ghost', size: 'sm', icon: 'chat', onClick: onChat }),
+        caja() ? null : button(t('Mensaje'), { variant: 'ghost', size: 'sm', icon: 'chat', onClick: onChat }),
         button(dayNoteOf(model) ? t('Cambiar nota de hoy') : t('Nota de hoy'), {
           variant: 'ghost', size: 'sm', icon: 'note', onClick: () => editDayNote(model),
         }),
-        button(model.endsOn ? t('Cambiar último día') : t('Poner último día'), {
-          variant: 'ghost', size: 'sm', icon: 'calendar', onClick: () => setLastDay(model),
-        }))));
+        allowed('lastDay')
+          ? button(model.endsOn ? t('Cambiar último día') : t('Poner último día'), {
+              variant: 'ghost', size: 'sm', icon: 'calendar', onClick: () => setLastDay(model),
+            })
+          : null)));
   }
 
   /**
@@ -207,18 +218,24 @@ export function renderClientDetail(context) {
     return card(h('div.stack.stack-3',
       h('div.row.row--between',
         h('div.card__title', t('Programado')),
-        button(t('Programar un cambio'), {
-          variant: 'soft', size: 'sm', icon: 'clock',
-          onClick: () => openScheduleFlow({ client: model, author: { uid: session.uid, name: session.displayName } }),
-        })),
+        // A caja the office took the Programador from still sees what is
+        // planned for this person; it cannot plan, nor open that screen.
+        allowed('schedule')
+          ? button(t('Programar un cambio'), {
+              variant: 'soft', size: 'sm', icon: 'clock',
+              onClick: () => openScheduleFlow({ client: model, author: { uid: session.uid, name: session.displayName } }),
+            })
+          : null),
       planned.length
         ? list(planned.map((set) => itemRow({
           title: capitalize(setTitle(set).replace(`${model.name} — `, '')),
           meta: setWhen(set),
-          chevron: true,
-          onClick: () => go('/programador'),
+          chevron: allowed('schedule'),
+          onClick: allowed('schedule') ? () => go('/programador') : undefined,
         })), { card: false })
-        : h('p.t-sm.c-soft', t('Nada programado. Para un cambio que empieza otro día —dos comidas desde el lunes, otra casa desde el 28— tócale a «Programar un cambio».'))));
+        : h('p.t-sm.c-soft', allowed('schedule')
+          ? t('Nada programado. Para un cambio que empieza otro día —dos comidas desde el lunes, otra casa desde el 28— tócale a «Programar un cambio».')
+          : t('Nada programado.'))));
   }
 
   /**
@@ -377,13 +394,15 @@ export function renderClientDetail(context) {
           button(t('Cobrar'), {
             variant: 'primary', size: 'sm', icon: 'cash', onClick: () => charge(model),
           }),
-          button(t('Agregar deuda'), {
-            variant: 'ghost', size: 'sm', icon: 'plus', onClick: () => addDebt(model),
-          }),
+          allowed('debt')
+            ? button(t('Agregar deuda'), {
+                variant: 'ghost', size: 'sm', icon: 'plus', onClick: () => addDebt(model),
+              })
+            : null,
           // Only where there is something to correct: on an account at zero
           // the way to move the number up is to add a debt, which is the
           // button right next to it.
-          billing.balance > 0.005
+          billing.balance > 0.005 && allowed('balance')
             ? button(t('Corregir saldo'), {
                 variant: 'ghost', size: 'sm', icon: 'edit', onClick: () => fixBalance(model),
               })
@@ -408,6 +427,13 @@ export function renderClientDetail(context) {
    * only answerable by opening bills one by one.
    */
   function paymentsCard() {
+    // «Historial de pagos», switched off for this caja in the office: off here
+    // too. (The receipt of a payment just taken still opens — it is theirs.)
+    if (!allowed('history')) return null;
+    // What was paid before the system existed is typed in at the office: it
+    // is not money that came into a caja's drawer, and a caja's account may
+    // only write receipts that are.
+    const fromPaper = !caja();
     const paid = totalOf(receipts);
     const voided = cancelledIds(receipts);
     // "Last paid" must skip a payment that was taken back.
@@ -428,20 +454,24 @@ export function renderClientDetail(context) {
               ? h('p.t-xs.c-faint', t('Última vez que pagó: {day}.', { day: formatDayLong(last.date) }))
               : null,
             list(receipts.slice(0, 12).map((row) => receiptRow(row, voided.has(row.id))), { card: true }),
-            button(t('Registrar un pago anterior'), {
-              variant: 'ghost', block: true, size: 'sm', icon: 'clipboard',
-              onClick: () => addHistory(client),
-            }))
+            fromPaper
+              ? button(t('Registrar un pago anterior'), {
+                  variant: 'ghost', block: true, size: 'sm', icon: 'clipboard',
+                  onClick: () => addHistory(client),
+                })
+              : null)
         : card(h('div.stack.stack-3',
             h('p.t-sm.c-soft.center', t('Todavía no se le ha registrado ningún pago.')),
             // The whole first notebook is in this state: registered before
             // payments could be recorded at all. Typing the last one in is
             // what puts their fortnight where it belongs.
-            button(t('Registrar un pago anterior'), {
-              variant: 'primary', block: true, icon: 'clipboard',
-              onClick: () => addHistory(client),
-            }),
-            !invoices.length
+            fromPaper
+              ? button(t('Registrar un pago anterior'), {
+                  variant: 'primary', block: true, icon: 'clipboard',
+                  onClick: () => addHistory(client),
+                })
+              : null,
+            fromPaper && !invoices.length
               ? button(t('Traer saldo del cuaderno'), {
                   variant: 'ghost', block: true, icon: 'receipt',
                   onClick: () => bringOverBalance(client),
@@ -702,12 +732,18 @@ export function renderClientDetail(context) {
 
         model.email
           ? alert(t('Entra a la app con este correo y la contraseña que él mismo elija. No hay códigos que compartir.'), 'info')
-          : alert(t('Sin correo registrado no puede abrir la app. Puedes agregarlo cuando lo tenga; sus entregas y su cuenta se siguen registrando igual.'), 'info'),
+          : alert(caja()
+            ? t('Sin correo registrado no puede abrir la app. Sus entregas y su cuenta se siguen registrando igual.')
+            : t('Sin correo registrado no puede abrir la app. Puedes agregarlo cuando lo tenga; sus entregas y su cuenta se siguen registrando igual.'), 'info'),
 
-        button(model.email ? t('Cambiar correo de acceso') : t('Agregar correo'), {
-          variant: 'ghost', size: 'sm', block: true, icon: 'mail',
-          onClick: () => changeEmail(model),
-        }))));
+        // Which address opens whose app is decided at the office: a caja's
+        // account cannot write it (firestore.rules), so it is not offered.
+        caja()
+          ? h('p.t-xs.c-faint', t('El correo de acceso lo pone o lo cambia la oficina.'))
+          : button(model.email ? t('Cambiar correo de acceso') : t('Agregar correo'), {
+              variant: 'ghost', size: 'sm', block: true, icon: 'mail',
+              onClick: () => changeEmail(model),
+            }))));
   }
 
   function termsCard(model) {
@@ -845,6 +881,14 @@ export function renderClientDetail(context) {
     try {
       const bill = await issueInvoice(as, choice, charge, charge.meals,
         { uid: session.uid, name: session.displayName });
+      // On a caja, for its corte. (Nothing, in the office.)
+      if (!bill.existed) {
+        journal({
+          k: 'bill',
+          what: 'Cerrar y facturar',
+          who: inSpanish(() => `${model.name} · ${formatRange(choice.start, choice.end)} · ${moneyFull(charge.amount)}`),
+        });
+      }
       toastOk(bill.existed ? t('Esa factura ya estaba hecha') : t('Factura generada'));
       go(`/invoices/${invoiceId(model.id, choice.start)}`);
     } catch (error) {

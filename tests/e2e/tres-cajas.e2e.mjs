@@ -99,6 +99,21 @@ async function typeMoney(app, amount) {
 const tile = (app, name) => app.page.locator('.pos--home .postile', { hasText: name }).first();
 const onTiles = (app) => until(async () => (await app.page.locator('.pos--flow').count()) === 0
   && (await app.page.locator('.pos--home .postile').count()) > 0 && !(await app.page.locator('.pos.caja').count()), { ms: 10000 });
+/**
+ * The counter is on the screen. A PIN that starts somebody's work lands on
+ * the caja's own Inicio — its five places are tests/e2e/menus.e2e.mjs — and
+ * the counter is one press from there («Acción rápida»); a PIN that ends a
+ * break comes straight back to it.
+ */
+async function atCounter(app) {
+  const where = await until(async () => {
+    if (await app.page.locator('.pos.caja').count()) return '';
+    if ((await app.page.locator('.pos--home .postile').count()) > 0) return 'counter';
+    return (await app.page.locator('#caja-quick').count()) > 0 ? 'home' : '';
+  }, { ms: 20000 });
+  if (where === 'home') await app.page.locator('#caja-quick').click();
+  return (await until(() => says(app, '¿Qué vas a hacer?'), { ms: 20000 })) && onTiles(app);
+}
 
 /** Cobrar: who and how much, in cash. Returns the done screen's words. */
 async function charge(app, name, amount) {
@@ -348,13 +363,13 @@ check('Caja 1: nor the PIN of somebody who only works Caja Rápida',
 await typePin(pc1, PEOPLE.maria.pin.slice(0, 5));
 same('Caja 1: five of María\'s six digits and it is still waiting', [await litDots(pc1), await pc1.page.locator('.pos.caja--pin').count()], [5, 1]);
 await typePin(pc1, PEOPLE.maria.pin.slice(5));
-check('Caja 1: her sixth digit opens the shift', await until(() => says(pc1, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(pc1), await words(pc1));
+check('Caja 1: her sixth digit opens the shift', await atCounter(pc1), await words(pc1));
 same('Caja 1: the counter says who is at it, and which caja', await onTheBar(pc1), 'María Pérez | Caja 1 · Bloquear');
 await shot(pc1, 't04-counter-maria');
 
 // Caja 2: nobody in particular — the caja's own number, as before.
 await typePin(pc2, STORE[1].pin);
-check('Caja 2: its own six digits open it, as they always did', await until(() => says(pc2, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(pc2), await words(pc2));
+check('Caja 2: its own six digits open it, as they always did', await atCounter(pc2), await words(pc2));
 same('Caja 2: the counter carries the caja\'s name alone', await onTheBar(pc2), 'Caja 2 | Bloquear');
 
 // Caja Rápida: Luis, who works only that one.
@@ -362,7 +377,7 @@ await typePin(pc3, STORE[0].pin);
 check('Caja Rápida: the PIN of Caja 1 does not open it',
   await until(() => says(pc3, 'Ese no es el PIN de esta caja')) && (await pc3.page.locator('.pos.caja--pin').count()) === 1, await words(pc3));
 await typePin(pc3, PEOPLE.luis.pin);
-check('Caja Rápida: Luis opens it with his', await until(() => says(pc3, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(pc3), await words(pc3));
+check('Caja Rápida: Luis opens it with his', await atCounter(pc3), await words(pc3));
 same('Caja Rápida: the counter says so', await onTheBar(pc3), 'Luis Rápido | Caja Rápida · Bloquear');
 
 const shiftOf = async (one) => Object.entries(await readAll('cajaShifts')).map(([id, each]) => ({ id, ...each }))
@@ -421,7 +436,7 @@ await pc3.page.keyboard.type(STORE[0].pin);
 check('the PIN of Caja 1, typed on the keyboard, does not unlock Caja Rápida',
   await until(() => says(pc3, 'Ese no es el PIN de esta caja')) && (await pc3.page.locator('.pos.caja--pin').count()) === 1, await words(pc3));
 await pc3.page.keyboard.type(PEOPLE.maria.pin);
-check('María covers it: her six digits unlock it', await until(() => says(pc3, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(pc3), await words(pc3));
+check('María covers it: her six digits unlock it', await atCounter(pc3), await words(pc3));
 same('and the counter is hers from there', await onTheBar(pc3), 'María Pérez | Caja Rápida · Bloquear');
 let rapida = await until(async () => { const found = await shiftOf(STORE[2]); return found.log.some((one) => one.k === 'unlock') ? found : null; }, { ms: 8000 });
 same('the shift is the same one, and its journal says who left and who came back',
@@ -440,13 +455,13 @@ for (const [at, one] of STORE.entries()) {
   await pc.page.goto('about:blank');
   await sleep(300);
   await pc.page.goto(`${site.origin}/caja`);
-  check(`${one.name}: opens on its own counter or keypad, never at the door`,
-    await until(async () => { const said = await words(pc); return said.toLowerCase().includes(one.name.toLowerCase()) && (/¿Qué vas a hacer\?|Escribe el PIN/.test(said)); }, { ms: 20000 })
+  check(`${one.name}: opens as itself — on its own screens or its keypad — never at the door`,
+    await until(async () => { const said = await words(pc); return said.toLowerCase().includes(one.name.toLowerCase()) && (/¿Qué vas a hacer\?|Turno abierto ·|Escribe el PIN/i.test(said)); }, { ms: 20000 })
     && !(await says(pc, 'Activa esta caja')), await words(pc));
   same(`${one.name}: still signed in as its own account`, await signedInAs(pc), one.email);
 }
 // A window that comes back by itself within a moment goes on under the same name.
-await onTiles(pc1);
+await atCounter(pc1);
 same('Caja 1 came back to its counter, still María\'s', await onTheBar(pc1), 'María Pérez | Caja 1 · Bloquear');
 
 /* ================================================================================== */
@@ -457,9 +472,8 @@ for (const [at, one] of STORE.entries()) {
   const pc = computers[at];
   if ((await pc.page.locator('.pos.caja--pin').count()) === 1) {
     await typePin(pc, closers[at] ? closers[at].pin : one.pin);
-    await until(() => says(pc, '¿Qué vas a hacer?'), { ms: 20000 });
   }
-  await onTiles(pc);
+  await atCounter(pc);
   const was = (await prints(pc)).length;
   await pc.page.locator('.pos--home .posinfo--end').click();
   await until(async () => new RegExp(`El turno de ${one.name}`).test(await flowOf(pc).innerText()), { ms: 8000 });
@@ -524,7 +538,7 @@ check('Caja 1: her old number does not open it any more',
   await until(() => says(pc1, 'Ese no es el PIN de esta caja')) && (await pc1.page.locator('.pos.caja--pin').count()) === 1, await words(pc1));
 await typePin(pc1, '975310');
 check('her new one does, and starts a new shift under her name',
-  await until(() => says(pc1, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(pc1) && (await onTheBar(pc1)) === 'María Pérez | Caja 1 · Bloquear', await words(pc1));
+  await atCounter(pc1) && (await onTheBar(pc1)) === 'María Pérez | Caja 1 · Bloquear', await words(pc1));
 
 // Ana stops working the cajas; she is still one of the kitchen's users.
 await personRow('Ana Gómez').click();
@@ -576,7 +590,7 @@ check('Caja Rápida\'s key written the old way: the office puts its people back 
 same('…and touches nothing else on it', theRest(await keyOf(STORE[2])), oldKey);
 await typePin(pc3, '975310');
 check('Caja Rápida: María\'s number opens it',
-  await until(() => says(pc3, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(pc3) && (await onTheBar(pc3)) === 'María Pérez | Caja Rápida · Bloquear', await words(pc3));
+  await atCounter(pc3) && (await onTheBar(pc3)) === 'María Pérez | Caja Rápida · Bloquear', await words(pc3));
 
 // Not a thing of the Cajas screen: the panel does it wherever it is. And undone again and again — two
 // windows that disagreed would do this to each other for ever — it is not answered at the speed of the
@@ -620,13 +634,13 @@ await sleep(700);
 same('Caja 2: its four digits typed, and it waits — they could be the start of hers', [await litDots(pc2), await pc2.page.locator('.pos.caja--pin').count()], [4, 1]);
 await typePin(pc2, '10');
 check('the two more that make María\'s number open it as María',
-  await until(() => says(pc2, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(pc2) && (await onTheBar(pc2)) === 'María Pérez | Caja 2 · Bloquear', await words(pc2));
+  await atCounter(pc2) && (await onTheBar(pc2)) === 'María Pérez | Caja 2 · Bloquear', await words(pc2));
 await pc2.page.locator('.pos--home .pos__exit--who').click();
 await until(() => says(pc2, 'Bloqueada. Escribe el PIN para seguir'));
 await typePin(pc2, '9753');
 await tick(pc2);
 check('and the caja\'s own four, with the tick, open it as the caja',
-  await until(() => says(pc2, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(pc2) && (await onTheBar(pc2)) === 'Caja 2 | Bloquear', await words(pc2));
+  await atCounter(pc2) && (await onTheBar(pc2)) === 'Caja 2 | Bloquear', await words(pc2));
 
 same('no screen threw', [panel.errors, ...computers.map((pc) => pc.errors)], [[], [], [], []]);
 for (const pc of computers) await pc.close();

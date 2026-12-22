@@ -39,6 +39,13 @@ let lookup = () => null;
 export const setActor = (fn) => { actor = fn; };
 export const setClientLookup = (fn) => { lookup = fn; };
 
+// Somebody who wants to hear each line as it is written: a caja keeps what it
+// does on its shift's journal as well (js/caja/main.js). Handed in like the
+// two above, so this file — which the delivery app also carries — reads
+// nothing of the cajas.
+let echo = null;
+export const setMovementEcho = (fn) => { echo = typeof fn === 'function' ? fn : null; };
+
 /**
  * One line. Never awaited by the change it describes, never throws.
  *
@@ -63,6 +70,7 @@ export function logMovement(entry) {
     const held = { id: target.id, ...line };
     mine.push(held);
     if (mine.length > 400) mine.shift();
+    try { echo?.(line); } catch { /* whoever listens never stops the line */ }
     setDoc(target, { ...line, at: serverTimestamp() }).catch(() => {
       const at = mine.indexOf(held);
       if (at >= 0) mine.splice(at, 1);

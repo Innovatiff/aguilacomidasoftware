@@ -51,7 +51,7 @@ import { t, tx, inSpanish } from '../lib/i18n.js';
 import { langSwitch } from '../ui/lang.js';
 import { kitchen, caja } from '../lib/mode.js';
 import {
-  station, stationStamp, watchStation, lockStation, closeStation, noteStation,
+  station, stationStamp, watchStation, lockStation, closeStation, noteStation, setActing,
 } from '../data/station.js';
 import { CAJA_ACTIONS } from '../lib/caja.js';
 import {
@@ -239,14 +239,20 @@ export function renderQuick() {
   function apply() {
     if (wideEnough()) { mountPos(); return; }
     unmountPos();
-    // A caja has nowhere else to go: it says what is wrong and waits.
+    // On a caja it says what is wrong, and the rest of the caja — its Inicio,
+    // its five places — is still there to go to.
     if (caja()) {
       screen({
-        title: t('Caja'),
+        title: t('Acción rápida'),
+        backTo: '/',
+        tab: 'home',
         body: h('div.page__inner', emptyState({
           icon: 'bolt',
           title: t('La ventana es muy angosta'),
           text: t('La caja necesita una ventana ancha: botones grandes y un teclado numérico. Agranda esta ventana para seguir.'),
+          action: button(t('Ir a Inicio'), {
+            variant: 'primary', block: true, icon: 'home', onClick: () => go('/'),
+          }),
         })),
       });
       return;
@@ -281,10 +287,16 @@ export function renderQuick() {
         // In the panel the button on the left is the way out. On a kitchen
         // computer there is nothing to go out to, so the same slot says who
         // is sitting there — and pressing it is how the next person takes
-        // over, which is the only thing anybody wants from it. On a caja
-        // there is nothing to go out to either: the slot says which caja this
-        // is, and pressing it locks it.
-        cocina ? whoButton() : caja() ? h('span', { id: 'quick-caja' }, cajaButton())
+        // over, which is the only thing anybody wants from it. On a caja the
+        // way out is to its own Inicio — the shift, and its other screens —
+        // and beside it the slot says which caja this is: pressing that one
+        // locks it.
+        cocina ? whoButton() : caja()
+          ? [
+              h('button.pos__exit.pos__exit--home', { type: 'button', id: 'quick-home', onclick: () => go('/') },
+                icon('home'), h('span', t('Inicio'))),
+              h('span', { id: 'quick-caja' }, cajaButton()),
+            ]
           : h('button.pos__exit', { type: 'button', onclick: () => go('/') },
             icon('chevronL'), h('span', t('Salir'))),
         h('span.pos__mark', icon('eagle')),
@@ -334,6 +346,7 @@ export function renderQuick() {
   function unmountPos() {
     flow?.close();
     flow = null;
+    setActing(false);
     panel?.remove();
     panel = null;
   }
@@ -349,6 +362,9 @@ export function renderQuick() {
   function start(config) {
     const key = acting;
     acting = '';
+    // Whatever this action changes, it says itself in one line when it is
+    // done: the lines the layers under it would add are not written twice.
+    setActing(true);
     flow = runFlow({
       ...config,
       done: (model, result) => {
@@ -360,7 +376,7 @@ export function renderQuick() {
         }
         return config.done(model, result);
       },
-      onExit: () => { flow = null; paintTiles(); },
+      onExit: () => { setActing(false); flow = null; paintTiles(); },
     });
   }
 

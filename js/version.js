@@ -14,7 +14,7 @@
 import { formatDayShort } from './lib/dates.js';
 import { t } from './lib/i18n.js';
 
-export const VERSION = { n: 97, day: '2026-12-17', what: t('En Entregar, el camino a cada parada: si a un tramo le falta, se pide solo, y si la camioneta va por otro lado, desde donde está. Y las paradas sin punto, o que ninguna libreta lleva, se dicen antes de salir') };
+export const VERSION = { n: 98, day: '2026-12-22', what: t('Cada caja tiene cinco menús —Inicio, Libreta, Ranchos, Clientes y Programador— y su Inicio es el turno de esa caja, con el botón de Acción rápida. La oficina sigue igual') };
 
 /** "Versión 75" — for the corners with room for a word and a number. */
 export const versionShort = () => t('Versión {n}', { n: VERSION.n });

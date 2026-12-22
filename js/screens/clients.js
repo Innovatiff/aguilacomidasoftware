@@ -14,6 +14,11 @@
  *
  * Every row carries its own actions — charge, pause, message — so managing
  * somebody never costs a round trip through their file and back.
+ *
+ * On one of the store's cajas the same roster is a place to look somebody up
+ * and nothing more: the bills waiting to be issued, who is behind and how
+ * much, and the three figures over the list are the office's, and are not
+ * drawn there (`caja()`). A row is the same row, and opens the same file.
  */
 
 import { h } from '../lib/dom.js';
@@ -44,6 +49,8 @@ import {
 } from '../lib/dates.js';
 import { errorText } from '../firebase.js';
 import { t, inSpanish } from '../lib/i18n.js';
+import { caja } from '../lib/mode.js';
+import { allowed, journal } from '../data/station.js';
 
 /** What each state looks like on a row, and what to call it. */
 const STATE = {
@@ -87,12 +94,26 @@ const FILTERS = [
 /** Filters about money list the biggest debt first; the rest go alphabetical. */
 const MONEY_FILTERS = new Set(['overdue', 'debt', 'pending']);
 
+/**
+ * The lists a caja has. Who owes, who is behind, who is square and the
+ * office's lists of things to put right are how the business is doing, and
+ * that is the office's; a cashier looks for a person.
+ */
+const CAJA_FILTERS = new Set(['all', 'paused', 'inactive', 'diet']);
+const filtersHere = () => (caja() ? FILTERS.filter((one) => CAJA_FILTERS.has(one.value)) : FILTERS);
+
+/** A status, as the shift's journal says it — in Spanish, as everything kept is. */
+const STATUS_SAID = { active: 'Activo', paused: 'En pausa', inactive: 'Inactivo' };
+
 export function renderClients(context) {
   // The billing scan below outlives a quick visit, so the screen has to be able
   // to say it is gone.
   const life = lifetime();
   let term = '';
   let filter = context.query.filter || 'all';
+  // A list this computer does not have — typed into the address by hand on a
+  // caja — is the whole roster, with nothing added up over it.
+  if (!filtersHere().some((one) => one.value === filter)) filter = 'all';
   let farmId = context.query.farm || '';
 
   const author = () => ({ uid: session.uid, name: session.displayName });
@@ -104,10 +125,13 @@ export function renderClients(context) {
       title: t('Clientes'),
       subtitle: t('{clients} en {farms}', { clients: store.clients.length, farms: plural(store.farms.length, 'rancho', 'ranchos') }),
       tab: 'clients',
-      actions: [
-        topbarButton('cash', { label: t('Cobrar en la tienda'), onClick: () => go('/cobrar') }),
-        topbarButton('receipt', { label: t('Cobranza'), onClick: () => go('/billing') }),
-      ],
+      // A caja charges at its counter, and has no Cobranza to open.
+      actions: caja()
+        ? [topbarButton('bolt', { label: t('Acción rápida'), onClick: () => go('/rapido') })]
+        : [
+            topbarButton('cash', { label: t('Cobrar en la tienda'), onClick: () => go('/cobrar') }),
+            topbarButton('receipt', { label: t('Cobranza'), onClick: () => go('/billing') }),
+          ],
       sticky: h('div.searchbar.searchbar--tall',
         // Wraps rather than squeezing: on a phone the farm picker drops under
         // the search box instead of leaving it three words wide.
@@ -132,8 +156,10 @@ export function renderClients(context) {
       body: failure
         ? h('div.page__inner', dataErrorCard(failure.error, { onRetry: () => startStore() }))
         : store.loaded.clients ? body() : skeletonRows(6),
-      fab: h('button.fab', { type: 'button', onclick: () => go('/clients/new') },
-        icon('userPlus'), t('Cliente')),
+      fab: allowed('newClient')
+        ? h('button.fab', { type: 'button', onclick: () => go('/clients/new') },
+            icon('userPlus'), t('Cliente'))
+        : null,
     });
   };
 
@@ -149,7 +175,7 @@ export function renderClients(context) {
   const all = () => roster().filter((row) => !farmId || row.client.farmId === farmId);
 
   function visible() {
-    const rule = FILTERS.find((f) => f.value === filter) || FILTERS[0];
+    const rule = filtersHere().find((f) => f.value === filter) || FILTERS[0];
     const rows = all()
       .filter((row) => matchesSearch(row.client, term))
       .filter(rule.match);
@@ -164,7 +190,7 @@ export function renderClients(context) {
 
   function filterChips() {
     const rows = all();
-    return FILTERS.map((f) => ({
+    return filtersHere().map((f) => ({
       value: f.value,
       label: f.label,
       count: rows.filter(f.match).length,
@@ -174,6 +200,10 @@ export function renderClients(context) {
   /* --- Body ---------------------------------------------------------------- */
 
   function body() {
+    // On a caja, the list and only the list: what is waiting to be billed,
+    // who is behind and the totals over it are the office's to see.
+    if (caja()) return h('div.page__inner.stack.stack-4', results());
+
     const rows = all();
     const owed = rows.reduce((sum, row) => sum + row.owed, 0);
     const overdue = rows.filter((row) => row.state === 'overdue');
@@ -242,10 +272,12 @@ export function renderClients(context) {
         text: store.farms.length
           ? t('Entra a un rancho y registra a su gente ahí.')
           : t('Registra primero un rancho: los clientes viven dentro de uno.'),
-        action: button(store.farms.length ? t('Registrar cliente') : t('Registrar rancho'), {
-          icon: 'userPlus',
-          onClick: () => go(store.farms.length ? '/clients/new' : '/farms/new'),
-        }),
+        action: allowed(store.farms.length ? 'newClient' : 'newFarm')
+          ? button(store.farms.length ? t('Registrar cliente') : t('Registrar rancho'), {
+              icon: 'userPlus',
+              onClick: () => go(store.farms.length ? '/clients/new' : '/farms/new'),
+            })
+          : null,
       });
     }
     return emptyState({
@@ -594,15 +626,20 @@ export function renderClients(context) {
           variant: 'primary', block: true, icon: 'cash',
           onClick: () => { close(); charge(row); },
         }),
-        button(t('Agregar una deuda'), {
-          variant: 'ghost', block: true, icon: 'plus',
-          onClick: () => { close(); addDebt(row); },
-        }),
+        // From here down, what a caja shows is what the office left switched
+        // on for it (Cajas → «Qué puede hacer»); in the office, all of it.
+        allowed('debt')
+          ? button(t('Agregar una deuda'), {
+              variant: 'ghost', block: true, icon: 'plus',
+              onClick: () => { close(); addDebt(row); },
+            })
+          : null,
         button(t('Ver ficha completa'), {
           variant: 'ghost', block: true, icon: 'users',
           onClick: () => { close(); go(`/clients/${client.id}`); },
         }),
-        button(t('Enviar mensaje'), {
+        // The messages are the office's: a caja has no inbox to answer from.
+        caja() ? null : button(t('Enviar mensaje'), {
           variant: 'ghost', block: true, icon: 'chat',
           onClick: () => { close(); go(`/chat/${client.id}`); },
         }),
@@ -611,11 +648,11 @@ export function renderClients(context) {
           onClick: () => { close(); go(`/clients/${client.id}/edit`); },
         }),
 
-        h('div.divider'),
+        allowed('lastDay') ? h('div.divider') : null,
 
         // "Pagó y se va el jueves" — two taps, from the list, without opening
         // anybody's file. It is the thing a manager is told at the gate.
-        h('div.stack.stack-2',
+        allowed('lastDay') ? h('div.stack.stack-2',
           h('div.t-xs.upper.c-faint.w-700',
             client.endsOn ? t('Termina el {day}', { day: formatDay(client.endsOn) }) : t('Último día que se le sirve')),
           h('div.row.row--wrap', { style: { gap: '6px' } },
@@ -629,10 +666,10 @@ export function renderClients(context) {
                   variant: 'ghost', size: 'sm',
                   onClick: async () => { close(); await lastDay(client, ''); },
                 })
-              : null)),
+              : null)) : null,
 
-        h('div.divider'),
-        statusButton(client, close)),
+        allowed('status') ? h('div.divider') : null,
+        allowed('status') ? statusButton(client, close) : null),
     });
   }
 
@@ -682,6 +719,8 @@ export function renderClients(context) {
   async function setStatus(client, status, message) {
     try {
       await setClientStatus(client.id, status, client);
+      // On a caja, for its corte. (Nothing, in the office.)
+      journal({ k: 'status', what: 'Pausar o reactivar', who: `${STATUS_SAID[status] || status} · ${client.name}` });
       toastOk(message);
     } catch (error) { toastBad(errorText(error)); }
   }

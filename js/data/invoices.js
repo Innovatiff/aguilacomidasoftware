@@ -33,6 +33,7 @@ import {
 import { money } from '../lib/format.js';
 import { t, inSpanish } from '../lib/i18n.js';
 import { servingSince, onPlanOn, chargeOf } from './clients.js';
+import { stationStamp } from './station.js';
 
 /**
  * How many periods back a payment looks for food served and never billed —
@@ -782,6 +783,17 @@ const tillOf = (source) => (source?.cajaId
     }
   : {});
 
+/**
+ * The till a payment being taken right now belongs to.
+ *
+ * Whoever calls says so (the counter does, and a payment being spread again
+ * names the till it was first taken on). When nobody does and this computer
+ * is a caja, it is this caja and the shift open on it: a payment taken from a
+ * client's file there is money in that drawer like any other, and without
+ * the caja's name on it the database would refuse the receipt.
+ */
+const tillNow = (author) => tillOf(author?.till || stationStamp());
+
 /** The payment, spread over what they owe and what they are eating now. */
 async function applyPayment({
   client, pricing, total, day, receiptRef, method, reference, note, setCycle = false,
@@ -975,7 +987,7 @@ async function applyPayment({
         : {}),
       takenByName: author?.name || '',
       takenByUid: author?.uid || null,
-      ...tillOf(author?.till),
+      ...tillNow(author),
       folio: folioFor(receiptRef.id, day),
       at: serverTimestamp(),
     };
@@ -1043,7 +1055,7 @@ async function keepPayment({
     heldWhy: String(error?.code || error?.message || error || '').slice(0, 300),
     takenByName: author?.name || '',
     takenByUid: author?.uid || null,
-    ...tillOf(author?.till),
+    ...tillNow(author),
     folio: folioFor(receiptRef.id, day),
     at: serverTimestamp(),
   };

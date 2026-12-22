@@ -24,6 +24,7 @@ import { money, moneyFull } from '../lib/format.js';
 import { formatDayLong, today, isWholeDay } from '../lib/dates.js';
 import { errorText } from '../firebase.js';
 import { t, inSpanish } from '../lib/i18n.js';
+import { station, journal } from '../data/station.js';
 
 /**
  * Reasons that save typing, not reasons that stand in for it.
@@ -50,7 +51,9 @@ export function openDebtSheet({ client, invoices = [], author }) {
       let amount = '';
       let reason = '';
       let date = today();
-      let tell = true;
+      // Telling the client is a message in their chat, and the chats are the
+      // office's: on a caja it is neither offered nor sent.
+      let tell = !station.caja;
       let busy = false;
 
       const submit = h('button.btn.btn--primary.btn--block.btn--lg', { type: 'submit' });
@@ -109,6 +112,12 @@ export function openDebtSheet({ client, invoices = [], author }) {
             // Not awaited: offline, a chat message only settles once the
             // internet is back.
             if (tell) announce(charge, client, round2(balance + value)).catch(() => {});
+            // On a caja, for its corte. (Nothing, in the office.)
+            journal({
+              k: 'debt',
+              what: 'Agregar deuda',
+              who: inSpanish(() => `Deuda de ${money(value)} · ${client.name} · ${reason.trim()}`),
+            });
             toastOk(t('Deuda agregada · {amount}', { amount: money(value) }));
             close(charge);
           } catch (error) {
@@ -158,7 +167,7 @@ export function openDebtSheet({ client, invoices = [], author }) {
 
       after,
 
-      switchRow(t('Avisarle por mensaje'), {
+      station.caja ? null : switchRow(t('Avisarle por mensaje'), {
         checked: tell,
         hint: t('Le llega a su app con el monto y el motivo.'),
         onChange: (value) => { tell = value; },

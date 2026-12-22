@@ -21,6 +21,7 @@ import { matchesSearch } from '../data/clients.js';
 import { clientStatusMeta } from '../lib/model.js';
 import { money, plural } from '../lib/format.js';
 import { t } from '../lib/i18n.js';
+import { allowed } from '../data/station.js';
 
 export function renderFarms() {
   let term = '';
@@ -44,8 +45,11 @@ export function renderFarms() {
       body: failure
         ? h('div.page__inner', dataErrorCard(failure.error, { onRetry: () => startStore() }))
         : store.loaded.farms && store.loaded.clients ? results() : skeletonRows(5),
-      fab: h('button.fab', { type: 'button', onclick: () => go('/farms/new') },
-        icon('plus'), t('Rancho')),
+      // On a caja, only while the office leaves «Nueva farma» switched on there.
+      fab: allowed('newFarm')
+        ? h('button.fab', { type: 'button', onclick: () => go('/farms/new') },
+            icon('plus'), t('Rancho'))
+        : null,
     });
   };
 
@@ -93,7 +97,9 @@ export function renderFarms() {
       icon: 'farm',
       title: t('Todavía no hay ranchos'),
       text: t('Registra el rancho primero: sus ubicaciones y su gente se agregan dentro.'),
-      action: button(t('Registrar rancho'), { icon: 'plus', onClick: () => go('/farms/new') }),
+      action: allowed('newFarm')
+        ? button(t('Registrar rancho'), { icon: 'plus', onClick: () => go('/farms/new') })
+        : null,
     });
   }
 

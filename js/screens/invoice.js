@@ -2,6 +2,11 @@
  * A single fortnight's bill: what it costs, what was delivered for it, what
  * came in, and what is still owed — plus the two things staff do from here,
  * take a payment and send a reminder.
+ *
+ * On one of the store's cajas: take a payment, yes; the reminder is a message
+ * and the messages are the office's; a payment is cancelled at the office;
+ * and correcting the amount or removing a debt follow what the office left
+ * switched on for that caja (`allowed`).
  */
 
 import { h, mount } from '../lib/dom.js';
@@ -32,6 +37,8 @@ import { money, moneyFull, number, percent } from '../lib/format.js';
 import { paymentMethodMeta, cancelledWords } from '../lib/model.js';
 import { errorText, toDate } from '../firebase.js';
 import { t, tx, inSpanish } from '../lib/i18n.js';
+import { caja } from '../lib/mode.js';
+import { allowed } from '../data/station.js';
 
 export function renderInvoice(context) {
   const id = context.params.id;
@@ -44,17 +51,25 @@ export function renderInvoice(context) {
     draw();
   }, () => { missing = true; draw(); });
 
+  /**
+   * Where the chevron goes when the bill was opened cold: Cobranza — or, on
+   * a caja, which has none, the file of the person it is for.
+   */
+  const backTo = () => (caja()
+    ? (invoice?.clientId ? `/clients/${invoice.clientId}` : '/clients')
+    : '/billing');
+
   function draw() {
     if (missing) {
       screen({
         title: t('Factura'),
-        backTo: '/billing',
+        backTo: backTo(),
         body: h('div.page__inner', alert(t('Esta factura ya no existe.'), 'bad')),
       });
       return;
     }
     if (!invoice) {
-      screen({ title: t('Factura'), backTo: '/billing', body: loading() });
+      screen({ title: t('Factura'), backTo: backTo(), body: loading() });
       return;
     }
 
@@ -62,7 +77,7 @@ export function renderInvoice(context) {
     screen({
       title: invoice.clientName || t('Factura'),
       subtitle: tx(invoiceTitle(invoice)),
-      backTo: '/billing',
+      backTo: backTo(),
       tab: 'clients',
       sunken: true,
       body: body(status),
@@ -112,7 +127,8 @@ export function renderInvoice(context) {
               button(t('Cobrar'), {
                 variant: 'primary', block: true, icon: 'cash', onClick: charge,
               }),
-              button(t('Enviar recordatorio'), {
+              // A reminder is a message, and the messages are the office's.
+              caja() ? null : button(t('Enviar recordatorio'), {
                 variant: 'ghost', block: true, icon: 'chat',
                 onClick: sendReminder,
               }))
@@ -162,9 +178,12 @@ export function renderInvoice(context) {
             list((invoice.corrections || []).map(correctionRow), { card: true }))
         : null,
 
-      button(t('Corregir el monto'), {
-        variant: 'ghost', block: true, icon: 'edit', onClick: fixAmount,
-      }),
+      // On a caja, with «Corregir saldo»: it is the same correction, on one bill.
+      allowed('balance')
+        ? button(t('Corregir el monto'), {
+            variant: 'ghost', block: true, icon: 'edit', onClick: fixAmount,
+          })
+        : null,
 
       isCharge(invoice)
         ? alert(invoice.issuedByName
@@ -184,9 +203,12 @@ export function renderInvoice(context) {
       isCharge(invoice)
         ? (paid > 0.005
             ? h('p.t-xs.c-faint.center', t('Para quitar esta deuda hay que cancelar primero el pago que se le aplicó.'))
-            : button(t('Quitar esta deuda'), {
-                variant: 'danger-soft', block: true, icon: 'ban', onClick: removeCharge,
-              }))
+            // On a caja, with «Agregar deuda»: who may write one may take it back.
+            : (allowed('debt')
+              ? button(t('Quitar esta deuda'), {
+                  variant: 'danger-soft', block: true, icon: 'ban', onClick: removeCharge,
+                })
+              : null))
         : null,
 
       /* Payments */
@@ -339,10 +361,14 @@ export function renderInvoice(context) {
               onClick: () => { close(); go(`/receipts/${payment.receiptId}`); },
             })
           : null,
-        button(t('Cancelar este pago'), {
-          variant: 'danger-soft', block: true, icon: 'ban',
-          onClick: async () => { close(); await cancelPayment(payment, index); },
-        })),
+        // Taking a payment back is done at the office; a caja says so.
+        caja()
+          ? h('p.t-xs.c-soft.center',
+              t('Un pago se cancela en la oficina. Si este se cobró por error, avísale a quien esté a cargo.'))
+          : button(t('Cancelar este pago'), {
+              variant: 'danger-soft', block: true, icon: 'ban',
+              onClick: async () => { close(); await cancelPayment(payment, index); },
+            })),
     });
   }
 

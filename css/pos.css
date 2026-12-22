@@ -2172,4 +2172,145 @@
 /* Under a cover — the caja's keypad, the closing of its shift — nothing answers: not to a
    mouse, and (with `inert`, set by js/caja/main.js) not to a keyboard either. This line is
    for a browser too old to know the word. */
-.pos[inert], #app[inert] { pointer-events: none; user-select: none; }
+.pos[inert], #app[inert], .scrim[inert] { pointer-events: none; user-select: none; }
+
+/* ==========================================================================
+   Caja — the five screens it has besides the counter
+   (js/caja/main.js, js/caja/home.js). Nothing here is drawn in the office.
+   ========================================================================== */
+
+/* --- The foot of the rail ---------------------------------------------------
+   Who is at the counter, and the caja's two buttons: lock it, close the
+   shift. Only a rail has room for them; on a window too narrow for a rail the
+   same two buttons are at the end of Inicio. */
+
+.tabbar__foot { display: none; }
+
+@media (min-width: 900px) {
+  .tabbar__foot {
+    display: block;
+    position: absolute; left: var(--s2); right: var(--s2); bottom: 78px;
+  }
+  .cajafoot {
+    display: flex; flex-direction: column; gap: 6px;
+    padding-top: var(--s3);
+    border-top: 1px solid rgba(255, 255, 255, .1);
+  }
+  .cajafoot__who {
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    min-width: 0; padding: 0 2px 4px;
+    color: #fff; text-align: center;
+  }
+  .cajafoot__ico {
+    display: grid; place-items: center; flex: none;
+    width: 34px; height: 34px; border-radius: 50%;
+    background: rgba(255, 255, 255, .1); color: var(--brand-300);
+  }
+  .cajafoot__ico svg { width: 18px; height: 18px; }
+  .cajafoot__names { display: flex; flex-direction: column; min-width: 0; max-width: 100%; line-height: 1.2; }
+  .cajafoot__names strong { font-size: var(--fs-xs); font-weight: 700; }
+  .cajafoot__names em {
+    display: none;
+    font-style: normal; font-size: var(--fs-xs); font-weight: 550; color: var(--nav-fg);
+  }
+  .cajafoot__btn {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    min-height: 46px; padding: 4px 2px;
+    font: inherit; font-size: 10px; font-weight: 650; line-height: 1.15; text-align: center;
+    color: var(--text-on-dark);
+    background: rgba(255, 255, 255, .06);
+    border: 1px solid rgba(255, 255, 255, .12);
+    border-radius: var(--r-md);
+    cursor: pointer;
+    transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+  }
+  .cajafoot__btn svg { width: 18px; height: 18px; flex: none; color: var(--brand-300); }
+  .cajafoot__btn:hover { background: rgba(255, 255, 255, .13); border-color: rgba(255, 255, 255, .22); }
+  .cajafoot__btn:active { background: rgba(255, 255, 255, .2); }
+  .cajafoot__btn:focus-visible { outline: 2px solid var(--brand-400); outline-offset: 2px; }
+  .cajafoot__btn--end svg { color: #ff9f9f; }
+}
+
+/* The wide rail carries words: the name beside its mark, each button a row. */
+@media (min-width: 1280px) {
+  .tabbar__foot { left: var(--s3); right: var(--s3); }
+  .cajafoot__who {
+    flex-direction: row; gap: var(--s3);
+    padding: 0 var(--s1) 6px; text-align: left;
+  }
+  .cajafoot__names strong { font-size: var(--fs-base); }
+  .cajafoot__names em { display: block; }
+  .cajafoot__btn {
+    flex-direction: row; justify-content: flex-start; gap: var(--s3);
+    min-height: 42px; padding: 0 var(--s3);
+    font-size: var(--fs-sm); text-align: left;
+  }
+}
+
+/* A short window: the two buttons stay, the name gives up its place. */
+@media (min-width: 900px) and (max-height: 640px) {
+  .cajafoot { padding-top: var(--s2); }
+  .cajafoot__who { display: none; }
+  .cajafoot__btn { min-height: 38px; }
+}
+
+/* On the counter, the way back to the caja's Inicio sits before the caja's own
+   button; where the bar is short of room it keeps its mark and drops its word. */
+@media (max-width: 1099px) {
+  .pos__exit--home { padding: 0 12px; }
+  .pos__exit--home span { display: none; }
+}
+
+/* --- Inicio: the shift -------------------------------------------------------- */
+
+.cajahome__live { display: inline-flex; align-items: center; gap: var(--s2); }
+.hero--shift .hero__stat-v { white-space: nowrap; }
+/* A tile that says words where the others say a number. */
+.cajahome__words { font-size: var(--fs-lg); letter-spacing: -.01em; line-height: 1.25; display: block; padding: 5px 0 4px; }
+
+/* The ways in: one row of them once there is a window's width. */
+@media (min-width: 900px) {
+  .shortcuts--caja { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+  .shortcuts--caja > :last-child:nth-child(odd) { grid-column: auto; }
+}
+
+/* The payments on the left; how they were paid, and everything else the shift
+   did, on the right. One column until there is room for two that can be read. */
+.cajahome__cols { display: grid; gap: var(--s4); align-items: start; }
+@media (min-width: 1100px) {
+  .cajahome__cols { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: var(--s5); }
+}
+.cajahome__method { display: flex; flex-direction: column; gap: 6px; }
+.cajahome__method svg { width: 18px; height: 18px; }
+.cajahome__journal .shiftrow { padding: 8px 0; }
+.cajahome__none { display: flex; align-items: center; gap: var(--s3); }
+.cajahome__none p { margin: 0; }
+.cajahome__noneico {
+  flex: none; display: grid; place-items: center;
+  width: 40px; height: 40px; border-radius: var(--r-md);
+  background: var(--ink-50); color: var(--ink-400);
+}
+.cajahome__noneico svg { width: 20px; height: 20px; }
+
+/* The end of the page: a break, or the end of the shift. */
+.cajahome__end {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--s3) var(--s5);
+  padding: var(--s4) var(--s5);
+  border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--surface-alt);
+}
+.cajahome__endtext { flex: 1 1 320px; min-width: 0; }
+.cajahome__endbtns { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.cajahome__endbtns .btn { min-height: 46px; }
+
+/* --- What the office switched off on a caja ----------------------------------
+   A part of a form the cashier may read and not change: everything inside is
+   disabled by the fieldset itself, and a line under it says why. */
+.lockset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.lockset > :not(.lockset__why) { opacity: .62; }
+.lockset__why {
+  display: flex; align-items: center; gap: 6px;
+  margin: 8px 0 0; font-size: var(--fs-xs); font-weight: 600; color: var(--text-soft);
+}
+.lockset__why svg { width: 14px; height: 14px; flex: none; }

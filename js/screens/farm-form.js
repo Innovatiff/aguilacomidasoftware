@@ -33,6 +33,7 @@ import { WEEKDAYS_SHORT, today, formatRange, isWholeDay } from '../lib/dates.js'
 import { plural } from '../lib/format.js';
 import { errorText } from '../firebase.js';
 import { t } from '../lib/i18n.js';
+import { caja } from '../lib/mode.js';
 
 /** What this form edits. Everything else on a farm is somebody else's. */
 const EDITABLE = [
@@ -318,7 +319,9 @@ export async function renderFarmForm(context) {
               go(`/farms/${farmId}`);
             },
           }),
-      button(t('Eliminar rancho'), {
+      // Removing a rancho is the office's: a caja's account cannot
+      // (firestore.rules), so the button is not there.
+      caja() ? null : button(t('Eliminar rancho'), {
         variant: 'danger-soft', block: true, icon: 'ban',
         onClick: async () => {
           if (roster) {

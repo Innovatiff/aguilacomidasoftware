@@ -10,6 +10,11 @@
  * receipt: a payment that went to a fortnight before it was served is moved to
  * the one it was for (js/data/advance.js), and the receipt — which nobody may
  * rewrite — still names the first.
+ *
+ * On one of the store's cajas a receipt can be read and printed again, and
+ * that is all: taking a payment back, or spreading one that was kept whole,
+ * is done at the office — as it always was for a caja, whose counter has
+ * never had a way to undo a payment.
  */
 
 import { h } from '../lib/dom.js';
@@ -32,6 +37,7 @@ import { appliedTitle, paidFor as paidForBills, isPayable } from '../lib/billing
 import { paymentMethodMeta, cancelledWords } from '../lib/model.js';
 import { toDate } from '../firebase.js';
 import { t, tx, english } from '../lib/i18n.js';
+import { caja } from '../lib/mode.js';
 
 export function renderReceipt(context) {
   const id = context.params.id;
@@ -55,23 +61,32 @@ export function renderReceipt(context) {
     watchReversal(id, (row) => { cancelled = row; draw(); }, () => {}),
   ];
 
+  /**
+   * Where the chevron goes when the receipt was opened cold. The office's
+   * «Cobrar en la tienda»; on a caja, which has no such screen, the file of
+   * whoever paid — or its Inicio, while the receipt has not said whose it is.
+   */
+  const backTo = () => (caja()
+    ? (receipt?.clientId ? `/clients/${receipt.clientId}` : '/')
+    : '/cobrar');
+
   function draw() {
     if (missing) {
       screen({
-        title: t('Recibo'), backTo: '/cobrar', tab: 'clients',
+        title: t('Recibo'), backTo: backTo(), tab: 'clients',
         body: h('div.page__inner', alert(t('Este recibo ya no existe.'), 'bad')),
       });
       return;
     }
     if (!receipt) {
-      screen({ title: t('Recibo'), backTo: '/cobrar', tab: 'clients', body: loading() });
+      screen({ title: t('Recibo'), backTo: backTo(), tab: 'clients', body: loading() });
       return;
     }
 
     screen({
       title: receipt.folio || t('Recibo'),
       subtitle: receipt.clientName,
-      backTo: '/cobrar',
+      backTo: backTo(),
       tab: 'clients',
       sunken: true,
       body: body(),
@@ -135,8 +150,11 @@ export function renderReceipt(context) {
       // saying "al corriente" about somebody who owes the money again would be
       // the most misleading line on the page.
       receipt.held && !isVoid
-        ? alert(t('Este pago entró entero y quedó a cuenta, sin repartirse en sus quincenas, porque en ese momento no se pudo calcular lo que debía{reason}. El dinero está registrado. Con internet, «Repartir en sus quincenas» lo pone donde va.',
-          { reason: heldReason(receipt.heldWhy) }), 'warn')
+        ? alert(caja()
+          ? t('Este pago entró entero y quedó a cuenta, sin repartirse en sus quincenas, porque en ese momento no se pudo calcular lo que debía{reason}. El dinero está registrado. La oficina lo reparte en sus quincenas.',
+            { reason: heldReason(receipt.heldWhy) })
+          : t('Este pago entró entero y quedó a cuenta, sin repartirse en sus quincenas, porque en ese momento no se pudo calcular lo que debía{reason}. El dinero está registrado. Con internet, «Repartir en sus quincenas» lo pone donde va.',
+            { reason: heldReason(receipt.heldWhy) }), 'warn')
         : null,
 
       // Only a payment taken at the counter knows the balance it left. A
@@ -159,7 +177,7 @@ export function renderReceipt(context) {
         // First, because this is what somebody opens an old receipt to do:
         // the client lost their copy, or the till was closed by accident
         // before it printed.
-        receipt.held && !isVoid && !reversal
+        receipt.held && !isVoid && !reversal && !caja()
           ? button(spreading ? t('Repartiendo…') : t('Repartir en sus quincenas'), {
               variant: 'primary', block: true, icon: 'refresh', disabled: spreading, onClick: spread,
             })
@@ -174,14 +192,19 @@ export function renderReceipt(context) {
         }),
         button(t('Cobrar a alguien más'), {
           variant: 'primary', block: true, icon: 'cash',
-          onClick: () => go('/cobrar'),
+          // A caja charges at its counter.
+          onClick: () => go(caja() ? '/rapido' : '/cobrar'),
         }),
 
-        // The mistake is made here, so the undo lives here too.
+        // The mistake is made here, so the undo lives here too — in the
+        // office. A caja says where it is done.
         !reversal && !isVoid
-          ? button(t('Cancelar este pago'), {
-              variant: 'danger-soft', block: true, icon: 'ban', onClick: cancel,
-            })
+          ? (caja()
+            ? h('p.t-xs.c-soft.center', { style: { marginTop: '4px' } },
+                t('Un pago se cancela en la oficina. Si este se cobró por error, avísale a quien esté a cargo.'))
+            : button(t('Cancelar este pago'), {
+                variant: 'danger-soft', block: true, icon: 'ban', onClick: cancel,
+              }))
           : null),
 
       h('p.t-xs.c-faint.center',

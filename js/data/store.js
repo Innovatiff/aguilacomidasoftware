@@ -71,10 +71,15 @@ let stops = [];
  * Programador — a payment left for today would land on that caja's shift, with
  * no money in its drawer — nor pause anybody on its own; the office's and the
  * kitchen's computers do both, as they always have. And it does not read what
- * its screens never show and its account may not see: the message inbox, and
- * the six hundred most recent receipts the notebook page is built from.
+ * its account may not see — the message inbox — nor, until somebody opens the
+ * libreta there, the six hundred most recent receipts that page is built
+ * from (`wantRecentReceipts`).
  */
 let till = false;
+/** The caja's own listener on the recent receipts, once its libreta asked. */
+let stopRecent = null;
+/** …and that it was asked for: a store started again goes on reading them. */
+let recentWanted = false;
 
 export const store = state;
 
@@ -210,11 +215,17 @@ export const firstError = () => {
 
 /**
  * @param {object} [options]
- * @param {boolean} [options.till]  this page is a caja — see `till` above
+ * @param {boolean} [options.till]  this page is a caja — see `till` above. Left
+ *   out, the store starts again as what it already was: «Reintentar» on a
+ *   screen's error card says nothing about which page this is, and on a caja
+ *   it must not bring the office's reads — or its Programador — with it.
  */
-export function startStore({ till: asTill = false } = {}) {
+export function startStore({ till: asTill } = {}) {
+  const next = asTill === undefined ? till : !!asTill;
+  // Started again as what it was: what its screens had asked for is read again.
+  const again = asTill === undefined && next && recentWanted;
   stopStore();
-  till = asTill;
+  till = next;
   state.errors = {};
   if (till) {
     // Nothing to wait for: neither is read here.
@@ -295,11 +306,35 @@ export function startStore({ till: asTill = false } = {}) {
       }, failed('conversations')),
     ]),
   ];
+  if (again) wantRecentReceipts();
+}
+
+/**
+ * The recent receipts, on a caja: asked for by its libreta the first time it
+ * is opened, and kept from then on like everywhere else. A caja that only
+ * ever charges never reads them. In the office this does nothing — they are
+ * read from the start.
+ */
+export function wantRecentReceipts() {
+  if (!till || stopRecent) return;
+  recentWanted = true;
+  // Being read from now: `loaded.receipts` says when they are in, so a page
+  // that tells what somebody has paid can wait for them instead of saying
+  // «Sin pagos registrados» about a person who paid yesterday.
+  state.loaded.receipts = false;
+  stopRecent = watchRecentReceipts((rows) => {
+    state.receipts = rows;
+    state.loaded.receipts = true;
+    emit();
+  }, failed('receipts'));
+  stops.push(stopRecent);
 }
 
 export function stopStore() {
   for (const stop of stops) { try { stop(); } catch { /* already detached */ } }
   stops = [];
+  stopRecent = null;
+  recentWanted = false;
   till = false;
   // The scan belongs to the account that asked for it. Leaving it behind means
   // the next person to sign in gets the last one's bills — and, because a

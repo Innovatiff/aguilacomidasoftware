@@ -24,6 +24,7 @@ import { money, plural } from '../lib/format.js';
 import { formatDay, formatRange, weekdayName } from '../lib/dates.js';
 import { errorText } from '../firebase.js';
 import { t } from '../lib/i18n.js';
+import { journal } from '../data/station.js';
 
 /* --- One client --------------------------------------------------------------- */
 
@@ -59,6 +60,8 @@ export async function openAdvanceSheet({ client, author, plan = null, beforeChar
           apply.disabled = true;
           try {
             const done = await fixAdvance(client, author);
+            // On a caja, for its corte. (Nothing, in the office.)
+            journal({ k: 'advance', what: 'Pago adelantado corregido', who: client.name || '' });
             toastOk(doneText(done));
             close(done);
           } catch (error) {

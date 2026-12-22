@@ -1,12 +1,27 @@
 /**
  * El Águila · Caja — one of the store's tills.
  *
- * Its own door (`caja.html`) and its own code: the counter's screen — find
- * somebody, take their money, change what they eat — and nothing of the
- * office. No rail, no reports, no client files, no team, no link that leads
- * to any of them; the only two addresses this page answers are the counter
- * and the Programador. What a caja may read and write is decided by the
- * database (firestore.rules, `isCaja()`); this file decides what to show.
+ * Its own door (`caja.html`) and its own code. A cashier has five places and
+ * the counter, and no more:
+ *
+ *   Inicio        the shift that is open on this caja, and the ways in
+ *                 (js/caja/home.js)
+ *   Libreta       the book, as the office reads it
+ *   Ranchos       the farms and their locations
+ *   Clientes      the roster and each person's file
+ *   Programador   changes left for another day
+ *   Acción rápida the counter's own screen: find somebody, take their money,
+ *                 change what they eat — reached from Inicio
+ *
+ * The five are the office's own screens, drawn by the same code, so a cashier
+ * and the manager look at the same file. What is not here is the rest of the
+ * office: what the business is owed, the reports, the messages, the kitchen,
+ * the deliveries, the team, the settings, the other cajas — no menu, no
+ * address and no link leads to any of them, and an address typed by hand
+ * lands on Inicio. What a caja may read and write is decided by the database
+ * (firestore.rules, `isCaja()`); what the manager switched off for this caja
+ * stays off on every screen (`allowed` in js/data/station.js); this file
+ * decides what there is to open.
  *
  * What it is at any moment:
  *
@@ -32,24 +47,43 @@
  * has a connection.
  */
 
-import { $ } from '../lib/dom.js';
+import { $, h } from '../lib/dom.js';
+import { icon } from '../lib/icons.js';
 import {
   auth, onAuthStateChanged, signOut, authMessage, errorText, forgetLocalData,
 } from '../firebase.js';
 import { startSession, session, setAlias } from '../data/session.js';
-import { setActor } from '../data/movements.js';
-import { configureShell, clearShell, splash, notePath } from '../ui/shell.js';
+import { setActor, setMovementEcho } from '../data/movements.js';
+import { kindOf } from '../lib/movements.js';
+import {
+  configureShell, clearShell, splash, notePath, setTabHidden, setTabBadge,
+} from '../ui/shell.js';
 import {
   register, setNotFound, start as startRouter, stop as stopRouter, go, onNavigate, path,
+  resolve as drawAgain,
 } from '../lib/router.js';
-import { startStore, stopStore } from '../data/store.js';
+import {
+  startStore, stopStore, store, subscribe, wantRecentReceipts,
+} from '../data/store.js';
 import { watchBusiness, DEFAULT_BUSINESS } from '../data/business.js';
+import { renderCajaHome } from './home.js';
 import { renderQuick } from '../screens/quick.js';
 import { renderSchedule } from '../screens/schedule.js';
+import { renderNotebook } from '../screens/notebook.js';
+import { renderFarms } from '../screens/farms.js';
+import { renderFarmDetail } from '../screens/farm-detail.js';
+import { renderFarmForm } from '../screens/farm-form.js';
+import { renderClients } from '../screens/clients.js';
+import { renderClientDetail } from '../screens/client-detail.js';
+import { renderClientForm } from '../screens/client-form.js';
+import { renderInvoice } from '../screens/invoice.js';
+import { renderReceipt } from '../screens/receipt.js';
 import { closeSheets, toastOk, toastBad } from '../ui/overlay.js';
 import { closeFlows } from '../ui/flow.js';
 import { printShift } from '../ui/print.js';
-import { station, setStation, setStationHooks } from '../data/station.js';
+import {
+  station, setStation, setStationHooks, allowed, journal,
+} from '../data/station.js';
 import {
   openSetup, watchCajasFor, linkThisComputer, cajaAccountOf, watchCajaKey, watchOpenShift,
   watchShiftReceipts, openShift, noteShift, lockShift, unlockShift, getShift, shiftReceipts, cajasRefused,
@@ -76,6 +110,21 @@ splash(host);
 startSession();
 setActor(() => session.displayName || '');
 
+// Whatever is changed here away from the counter's tiles — on a client's
+// file, at a rancho, in the Programador — goes on the shift's journal too, in
+// the words the office's Movimientos keeps for it, so the corte tells
+// everything the shift did. (A tile writes a line of its own when it
+// finishes; `journal` keeps quiet while one is at work.)
+setMovementEcho((line) => {
+  const about = line.clientName || line.farmName || '';
+  const text = String(line.text || '');
+  journal({
+    k: 'cambio',
+    what: kindOf(line.kind).label,
+    who: about && !text.startsWith(about) ? `${about} · ${text}` : text,
+  });
+});
+
 /* --- What this computer is, right now ------------------------------------------ */
 
 let phase = 'boot';
@@ -94,8 +143,9 @@ let stopSetup = null;
 let setupTimer = null;
 let setup = null;          // the manager's connection while she is choosing: { who, aside }
 let linking = false;       // the computer's account is being made and signed in
-let posOn = false;         // the counter's screens are mounted
+let posOn = false;         // the caja's screens are mounted
 let routed = false;
+let stopTabs = null;       // the listener that keeps the rail's Programador in step
 let business = { ...DEFAULT_BUSINESS };
 let keypadNote = null;     // { text, tone } under the caja's name
 let doorNote = null;       // { text, tone } to say once at the door
@@ -104,6 +154,60 @@ let checkedAt = 0;
 let resumeTimer = null;
 
 const lower = (email) => String(email || '').trim().toLowerCase();
+
+/**
+ * The five places a caja has. The same names, icons and order they have in
+ * the office, so somebody who has worked both finds them without looking.
+ * The counter («Acción rápida») is not one of them: it takes the whole
+ * screen, and is opened from Inicio.
+ */
+const TABS = [
+  { id: 'home',        path: '/',            label: t('Inicio'),      icon: 'home' },
+  { id: 'notebook',    path: '/libreta',     label: t('Libreta'),     icon: 'clipboard' },
+  { id: 'farms',       path: '/farms',       label: t('Ranchos'),     icon: 'farm' },
+  { id: 'clients',     path: '/clients',     label: t('Clientes'),    icon: 'users' },
+  { id: 'programador', path: '/programador', label: t('Programador'), icon: 'clock' },
+];
+
+/**
+ * The foot of the rail: who is at the counter, and the caja's two buttons —
+ * lock it for a break, close the shift — within reach from every screen.
+ * Built once; only its two names are rewritten, so neither button is ever
+ * taken from under a finger.
+ */
+const railWho = h('strong.truncate');
+const railCaja = h('em.truncate');
+const railFoot = h('div.cajafoot',
+  h('div.cajafoot__who', h('span.cajafoot__ico', icon('users')), h('span.cajafoot__names', railWho, railCaja)),
+  h('button.cajafoot__btn', {
+    type: 'button', id: 'caja-lock', 'aria-label': t('Bloquear la caja'), title: t('Bloquear la caja'),
+    onclick: () => lock(),
+  }, icon('lock'), h('span', t('Bloquear'))),
+  h('button.cajafoot__btn.cajafoot__btn--end', {
+    type: 'button', id: 'caja-close', 'aria-label': t('Cerrar turno'), title: t('Cerrar turno'),
+    onclick: () => closeNow(),
+  }, icon('logout'), h('span', t('Cerrar turno'))));
+
+function paintRail() {
+  const caja = me?.cajaName || t('Caja');
+  railWho.textContent = cashier?.name || caja;
+  railCaja.textContent = cashier?.name ? caja : t('En el mostrador');
+}
+
+/**
+ * The Programador on the rail: there while this caja may use it — the office
+ * can switch it off with the caja open — and with the number of things that
+ * are waiting for somebody: a reminder for today, a change that could not be
+ * made. The same number the counter's own button carries.
+ */
+function paintTabs() {
+  if (!posOn) return;
+  const may = station.can('schedule');
+  setTabHidden('programador', !may);
+  setTabBadge('programador', may
+    ? store.schedule.filter((set) => set.state === 'remind' || set.state === 'failed').length
+    : 0);
+}
 
 /**
  * Who is at the counter from here on.
@@ -118,6 +222,7 @@ function seat(person) {
   const caja = me?.cajaName || '';
   setAlias(cashier && caja ? `${cashier.name} · ${caja}` : (cashier?.name || caja));
   if (station.who?.id !== cashier?.id || station.who?.name !== cashier?.name) setStation({ who: cashier });
+  paintRail();
 }
 
 const RULES_OFFICE = t('Falta un paso en Firebase: publicar las reglas nuevas (Firestore → Reglas, pegar el archivo firestore.rules completo y Publicar). Hasta entonces no se puede activar una caja.');
@@ -127,7 +232,7 @@ const RULES_OFFICE = t('Falta un paso en Firebase: publicar las reglas nuevas (F
  * What it is already listening to goes on answering for a while after the
  * office cuts a computer off — only what it asks anew is refused at once. So
  * it asks outright: every couple of minutes, and whenever something happens
- * at it (the PIN, a lock, moving between its two screens).
+ * at it (the PIN, a lock, moving from one of its screens to another).
  */
 const CHECK_EVERY = 2 * 60 * 1000;
 /** …and no more often than this, however much happens at it. */
@@ -145,12 +250,14 @@ function show(kind, view) {
  * Whatever is under a cover is out of reach — for a finger, and for a keyboard.
  *
  * The keypad, the float's question and the closing of a shift are drawn *over*
- * the counter, which stays where it was. Being over it stops a mouse. It did
- * not stop the Tab key: with the caja locked, Tab walked through the buttons
- * underneath and the space bar pressed them — «Cerrar turno», «Cobrar» — and
- * the PIN was never asked for. So while the counter is not the screen in use,
- * it is made inert: it cannot be focused, clicked or typed into by any means.
- * A shift being closed has its own screens over it, and those stay in use.
+ * the caja's screens, which stay where they were. Being over them stops a
+ * mouse. It did not stop the Tab key: with the caja locked, Tab walked through
+ * the buttons underneath and the space bar pressed them — «Cerrar turno»,
+ * «Cobrar» — and the PIN was never asked for. So while the caja is not in
+ * use, everything of it is made inert: the page with its rail, the counter,
+ * and any sheet a screen left open — none of it can be focused, clicked or
+ * typed into by any means. A shift being closed has its own screens over it,
+ * and those stay in use.
  *
  * Asked again whenever the page gains something (see the observer below): the
  * counter redraws itself at midnight, and the new one must be born covered.
@@ -161,7 +268,7 @@ function guard() {
   for (const el of document.body.children) {
     if (el === cover) { el.inert = false; continue; }
     const isFlow = el.classList?.contains('pos--flow');
-    if (el === host || (el.classList?.contains('pos') && !isFlow)) el.inert = !open;
+    if (el === host || (el.classList?.contains('pos') && !isFlow) || el.classList?.contains('scrim')) el.inert = !open;
     else if (isFlow) el.inert = !(open || phase === 'closing');
   }
   // And nothing under it keeps the keyboard it had.
@@ -340,6 +447,8 @@ function leaveCaja() {
   if (posOn) {
     closeFlows();
     closeSheets();
+    stopTabs?.();
+    stopTabs = null;
     stopRouter();
     stopStore();
     clearShell(host);
@@ -420,7 +529,17 @@ function onKey(found) {
   }
   // The same person, under the caja's name as it is now.
   seat(cashier);
+  const could = JSON.stringify(station.caja?.can || {});
   if (me) setStation({ caja: cajaOf(me, found) });
+  // What the office just switched on or off: the rail follows, a screen that
+  // was switched off under somebody is left for Inicio, and the one that is
+  // open is drawn again — it was drawn with the buttons of a moment ago. (Not
+  // the counter: it follows by itself, and may have an action open on it.)
+  paintTabs();
+  if (posOn && JSON.stringify(station.caja?.can || {}) !== could) {
+    if (!station.can('schedule') && path() === '/programador') go('/', { replace: true });
+    else if (path() !== '/rapido') drawAgain();
+  }
   // Switched off in the office with the counter open: it locks, and the
   // keypad says why.
   if (found.active === false && phase === 'pos') lock();
@@ -452,10 +571,11 @@ function onShift(found) {
   // or by somebody's F5 — goes back to the counter without asking again.
   if (phase === 'pin' && first && found && unlockedShift() === found.id && found.day === today()
     && key?.active !== false) {
-    // Under the name it was working under a moment ago.
+    // Under the name it was working under a moment ago — and on the screen
+    // it was on: nobody typed a PIN, so nothing has started over.
     seat(unlockedWho());
     backIfLeftLocked(found);
-    enterPos();
+    enterPos({ keep: true });
     return;
   }
   if (wantOpen) {
@@ -569,11 +689,12 @@ function pinOk(who) {
   // else opened the shift, and this is who comes back from the break.
   seat(who);
   // Back from a break — also when the page was reloaded while it was locked,
-  // which the shift itself remembers.
+  // which the shift itself remembers. Behind the keypad everything is where
+  // it was left, and that is where the break ends.
   if (shift && shift.day >= today() && (phase === 'locked' || shift.lockedMs)) {
     lockAnswered();
     unlockShift(shift, cashier);
-    enterPos();
+    enterPos({ keep: true });
     return;
   }
   // Left open on another day: closed first, with its own report.
@@ -614,56 +735,92 @@ function begin(float) {
   enterPos();
 }
 
-/* --- The counter ------------------------------------------------------------------------ */
+/* --- The caja's screens ------------------------------------------------------------------ */
 
-function enterPos() {
+/**
+ * The PIN was right, or the page came back to a shift it had open: the caja
+ * is in use.
+ *
+ * A PIN typed to start working lands on Inicio — the shift, and the way to
+ * the counter. Coming back from a break, or from a reload nobody asked a PIN
+ * for (`keep`), is coming back to the screen that was there.
+ */
+function enterPos({ keep = false } = {}) {
   show(null);
   phase = 'pos';
   guard();
   keypadNote = null;
   lastActive = Date.now();
   setUnlocked(shift?.id || '', cashier);
-  if (!posOn) mountPos();
-  else if (path() !== '/rapido') go('/rapido', { replace: true });
+  if (!posOn) mountPos(keep);
+  else if (!keep && path() !== '/') go('/', { replace: true });
 }
 
 /**
- * The counter's screens, mounted once — after the first right PIN, not
- * before: a caja that nobody has opened has not read a single client.
+ * The caja's screens, mounted once — after the first right PIN, not before:
+ * a caja that nobody has opened has not read a single client.
  *
- * Two addresses and no more. Anything else that is typed, or that a back
- * button finds, is the counter.
+ * The addresses below and no more. Anything else that is typed, or that a
+ * back button finds — the office's reports, its messages, its settings — is
+ * Inicio.
  */
-function mountPos() {
+function mountPos(keep = false) {
   posOn = true;
   host.replaceChildren();
-  configureShell({ mount: host, tabs: [], brand: { name: 'El Águila', sub: t('Caja') } });
+  configureShell({
+    mount: host, tabs: TABS, brand: { name: 'El Águila', sub: t('Caja') }, foot: railFoot,
+  });
+  paintRail();
   startStore({ till: true });
+  stopTabs = subscribe(paintTabs);
   if (!routed) {
-    register('/rapido', renderQuick);
-    register('/programador', (context) => {
-      if (!station.can('schedule')) { go('/rapido', { replace: true }); return undefined; }
-      return renderSchedule(context);
-    });
-    setNotFound(() => { go('/rapido', { replace: true }); });
+    registerRoutes();
     onNavigate((context) => {
       notePath(context.path, location.hash.slice(1) || '/');
       recheck();
     });
     routed = true;
   }
-  if (path() !== '/rapido') history.replaceState(null, '', '#/rapido');
+  if (!keep && path() !== '/') history.replaceState(null, '', '#/');
   startRouter();
+}
+
+function registerRoutes() {
+  const home = () => { go('/', { replace: true }); return undefined; };
+  /** A screen the office can switch off on this caja: Inicio, when it has. */
+  const gated = (key, render) => (context) => (allowed(key) ? render(context) : home());
+  /**
+   * A screen that says what somebody has paid lately: the recent receipts
+   * are read the first time one of them is opened, and kept from then on. A
+   * caja that only ever charges never reads them.
+   */
+  const withReceipts = (render) => (context) => { wantRecentReceipts(); return render(context); };
+
+  register('/', renderCajaHome);
+  register('/rapido', renderQuick);
+  register('/libreta', withReceipts(renderNotebook));
+  register('/farms', renderFarms);
+  register('/farms/new', gated('newFarm', renderFarmForm));
+  register('/farms/:id', renderFarmDetail);
+  register('/farms/:id/edit', renderFarmForm);
+  register('/clients', withReceipts(renderClients));
+  register('/clients/new', gated('newClient', renderClientForm));
+  register('/clients/:id', withReceipts(renderClientDetail));
+  register('/clients/:id/edit', renderClientForm);
+  register('/invoices/:id', renderInvoice);
+  register('/receipts/:id', renderReceipt);
+  register('/programador', gated('schedule', renderSchedule));
+  setNotFound(home);
 }
 
 /** For a break: the keypad over everything, the shift left open. */
 function lock() {
   if (phase !== 'pos') return;
   // Whatever was half-asked is dropped — nothing is written before an
-  // action's last step — so what comes back after the PIN is the tiles.
+  // action's last step, nor before a sheet's button — so what comes back
+  // after the PIN is the screen itself, with nothing open over it.
   closeFlows();
   closeSheets();
-  if (path() !== '/rapido') go('/rapido', { replace: true });
   setUnlocked(null);
   phase = 'locked';
   ownLock = lockShift(shift, cashier) || 0;
@@ -674,11 +831,13 @@ function lock() {
 /** «Cerrar turno» — from the counter, or for a shift left open another day. */
 function closeNow({ stale = false } = {}) {
   if (!shift || !me || phase === 'closing') return;
-  // From the counter in use — or, for a shift left open another day, from the
+  // From the caja in use — or, for a shift left open another day, from the
   // PIN just typed. Never from under a cover.
   if (!stale && phase !== 'pos') return;
   const from = phase;
   const first = shift;
+  // A sheet left open on the screen underneath is not part of closing a shift.
+  closeSheets();
   phase = 'closing';
   show(null);
   runClose({

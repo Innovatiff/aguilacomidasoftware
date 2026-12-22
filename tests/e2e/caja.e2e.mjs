@@ -2,12 +2,16 @@
  * Las cajas: the store's tills, end to end.
  *
  * The office registers two cajas. A computer is turned into each one at its
- * own keyboard — the manager signs in there once — and from then on it is the
- * counter's screen behind a PIN and nothing of the office: a shift is opened,
- * money is taken, a client's payments are looked up, the caja is locked for a
- * break, and the shift is closed with its printed corte. The office then
- * reads the cortes, closes a shift somebody left open, and cuts a computer
- * off.
+ * own keyboard — the manager signs in there once — and from then on it is a
+ * caja behind a PIN and nothing of the office: a shift is opened, money is
+ * taken at the counter, a client's payments are looked up, the caja is locked
+ * for a break, and the shift is closed with its printed corte. The office
+ * then reads the cortes, closes a shift somebody left open, and cuts a
+ * computer off.
+ *
+ * This script is the counter («Acción rápida») and the shift around it. The
+ * five places a caja has besides the counter — Inicio, Libreta, Ranchos,
+ * Clientes, Programador — are tests/e2e/menus.e2e.mjs.
  *
  *   tests/e2e/run.sh caja.e2e.mjs
  */
@@ -119,6 +123,15 @@ async function typeMoney(app, amount) {
 const tile = (app, name) => app.page.locator('.pos--home .postile', { hasText: name }).first();
 const onTiles = (app) => until(async () => (await app.page.locator('.pos--flow').count()) === 0
   && (await app.page.locator('.pos--home .postile').count()) > 0 && !(await app.page.locator('.pos.caja').count()), { ms: 10000 });
+/** The caja's own Inicio — where a PIN lands — is on the screen, with nothing over it. */
+const onHome = (app) => until(async () => (await app.page.locator('#caja-quick').count()) > 0
+  && (await app.page.locator('.pos--home').count()) === 0 && !(await app.page.locator('.pos.caja').count()), { ms: 20000 });
+/** From that Inicio to the counter, by its own button. */
+async function toCounter(app) {
+  if (!(await onHome(app))) return false;
+  await app.page.locator('#caja-quick').click();
+  return onTiles(app);
+}
 
 /** Cobrar: who, how much (or what the screen proposes), how. Returns the done screen's words. */
 async function charge(app, name, { amount = null, method = 'Efectivo' } = {}) {
@@ -314,11 +327,12 @@ same('no shift was opened', Object.keys(await readAll('cajaShifts')).length, 0);
 same('the keypad counts it', await caja.page.evaluate(() => JSON.parse(localStorage.getItem('aguila.caja.intentos')).count), 1);
 
 await typePin(caja, '2468');
-check('the right one opens the counter', await until(() => says(caja, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(caja), await words(caja));
+check('the right one opens the caja, on its own Inicio', await onHome(caja) && await says(caja, 'Turno abierto · Caja 1'), await words(caja));
+check('and «Acción rápida», there, opens the counter', await toCounter(caja) && await says(caja, '¿Qué vas a hacer?'), await words(caja));
 await until(async () => /6 clientes/.test(await words(caja)), { ms: 12000 });
 text = await words(caja);
-check('with the caja\'s name where the way out used to be, and «Bloquear» under it',
-  /Caja 1 \| BLOQUEAR/i.test(text) && !/Salir/.test(text), text.slice(0, 200));
+check('with the way back to Inicio and the caja\'s name where the way out used to be, and «Bloquear» under it',
+  /Inicio \| Caja 1 \| BLOQUEAR/i.test(text) && !/Salir/.test(text), text.slice(0, 200));
 check('the tiles of the counter, with Historial de pagos among them', ['Cobrar', 'Cambiar comidas', 'Historial de pagos', 'Cambiar días',
   'Cambiar periodo', 'No puede comer', 'Nueva farma', 'Nueva ubicación', 'Nuevo cliente', 'Pausar o reactivar', 'Último día',
   'Agregar deuda', 'Corregir saldo'].every((name) => text.includes(name)), text);
@@ -350,24 +364,26 @@ check('the office sees it open', await until(async () => /Caja 1[^]*Turno abiert
 section('No way to the office');
 
 same('still nothing on the page is a link', await caja.page.locator('a[href]').count(), 0);
-for (const address of ['#/', '#/clients', '#/reportes', '#/settings', '#/cajas', '#/cobrar', '#/clients/c1']) {
+// The office's places, typed into the address by hand: each of them is the caja's own Inicio.
+for (const address of ['#/reportes', '#/settings', '#/cajas', '#/cobrar', '#/billing', '#/messages', '#/empaque', '#/entregas']) {
   await caja.page.evaluate((hash) => { location.hash = hash; }, address);
   await sleep(350);
-  same(`the address ${address} is the counter`, [await caja.page.evaluate(() => location.hash), await onTiles(caja)], ['#/rapido', true]);
+  same(`the address ${address} is the caja's Inicio`,
+    [await caja.page.evaluate(() => location.hash), await onHome(caja), await says(caja, 'Turno abierto · Caja 1')], ['#/', true, true]);
 }
 await caja.page.goto(`${site.origin}/`);
 check('the panel\'s own address sends a caja back to the caja',
-  await until(async () => /\/caja(\.html)?(#|$)/.test(caja.page.url()) && await says(caja, '¿Qué vas a hacer?'), { ms: 20000 }), caja.page.url());
-check('…without a word of the panel', !(await says(caja, 'Inicio |')) && !(await says(caja, 'Panel de la cocina')));
+  await until(async () => /\/caja(\.html)?(#|$)/.test(caja.page.url()) && await onHome(caja), { ms: 25000 }), caja.page.url());
+check('…without a word of the panel', !(await says(caja, 'Administración')) && !(await says(caja, 'Panel de la cocina')) && !(await says(caja, 'Por cobrar')));
 await caja.page.goto(`${site.origin}/empaque`);
 check('the kitchen\'s address does the same',
-  await until(async () => /\/caja(\.html)?(#|$)/.test(caja.page.url()) && await says(caja, '¿Qué vas a hacer?'), { ms: 20000 }), caja.page.url());
+  await until(async () => /\/caja(\.html)?(#|$)/.test(caja.page.url()) && await onHome(caja), { ms: 25000 }), caja.page.url());
 await caja.page.goto(`${site.origin}/entregas`);
 check('and the delivery app\'s',
-  await until(async () => /\/caja(\.html)?(#|$)/.test(caja.page.url()) && await says(caja, '¿Qué vas a hacer?'), { ms: 20000 }), caja.page.url());
+  await until(async () => /\/caja(\.html)?(#|$)/.test(caja.page.url()) && await onHome(caja), { ms: 25000 }), caja.page.url());
 same('it is still the same computer, signed in as itself', await signedInAs(caja), CAJA1);
 same('and the same shift: coming back opened no other', Object.keys(await readAll('cajaShifts')).length, 1);
-await onTiles(caja);
+await toCounter(caja);
 
 /* ================================================================================== */
 section('Taking money');
@@ -525,9 +541,9 @@ await seed({
 check('(left so, the office sees that caja as locked)',
   await until(async () => /Caja 1[^]{0,200}Bloqueada/.test(await panel.text()), { ms: 10000 }), (await panel.text()).slice(0, 400));
 await caja.page.goto(`${site.origin}/caja`);
-check('a window that was at its counter comes back to it, with no PIN asked — its shift saying «locked» or not',
-  await until(() => says(caja, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(caja)
-  && (await caja.page.locator('.pos.caja--pin').count()) === 0, await words(caja));
+check('a window that was open comes back to its caja, with no PIN asked — its shift saying «locked» or not',
+  await onHome(caja) && (await caja.page.locator('.pos.caja--pin').count()) === 0, await words(caja));
+await toCounter(caja);
 await sleep(1000);
 now = await until(async () => {
   const found = await read(`cajaShifts/${S1}`);
@@ -657,7 +673,9 @@ await until(async () => !(await panel.sheet().count()));
 section('The next shift, and the office closing one that was left open');
 
 await typePin(caja, '2468');
-check('the PIN opens a new shift', await until(() => says(caja, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(caja)
+check('the PIN opens a new shift, on Inicio — the counter that was under the keypad is not where it starts',
+  await onHome(caja) && await until(async () => /\$0\.00 \| Cobrado en este turno/i.test(await words(caja)), { ms: 8000 }), await words(caja));
+check('and its counter starts from nothing', await toCounter(caja)
   && await until(async () => /COBRADO EN ESTE TURNO \| \$0/i.test(await words(caja)), { ms: 8000 }), (await words(caja)).slice(-200));
 const S2 = await until(async () => Object.keys(await readAll('cajaShifts')).find((id) => id !== S1), { ms: 8000 });
 shifts = await readAll('cajaShifts');
@@ -701,7 +719,11 @@ check('its own PIN asks what the drawer starts with', await until(() => says(sec
 await shot(second, 'c15-float');
 for (const digit of '200') await second.page.locator('.caja--float .poskeys .poskey', { hasText: new RegExp(`^${digit}$`) }).click();
 await second.page.getByRole('button', { name: 'Abrir turno' }).click();
-check('and opens with it', await until(() => says(second, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(second));
+check('and opens with it', await onHome(second) && await says(second, 'Turno abierto · Caja 2'), await words(second));
+text = await words(second);
+check('this caja\'s drawer is counted at closing: its Inicio does not say what it should hold',
+  /EFECTIVO EN EL CAJÓN \| Se cuenta al cerrar/i.test(text) && !/Efectivo que debe haber/i.test(text) && !/Fondo de/i.test(text), text);
+check('its counter', await toCounter(second) && await says(second, '¿Qué vas a hacer?'));
 const S3 = await until(async () => Object.entries(await readAll('cajaShifts')).find(([, one]) => one.cajaId === K2)?.[0], { ms: 8000 });
 same('the shift keeps the float', [(await read(`cajaShifts/${S3}`)).float, (await read(`cajaShifts/${S3}`)).cajaName], [200, 'Caja 2']);
 await until(async () => /6 clientes/.test(await words(second)), { ms: 12000 });
@@ -788,8 +810,8 @@ check('the keypad shows the new name without anybody touching it',
 await caja.page.keyboard.type('2468');
 check('the old PIN no longer opens it', await until(() => says(caja, 'Ese no es el PIN de esta caja')) && (await caja.page.locator('.pos.caja--pin').count()) === 1);
 await caja.page.keyboard.type('8642');
-check('the new one does', await until(() => says(caja, '¿Qué vas a hacer?'), { ms: 20000 }) && await onTiles(caja)
-  && await until(async () => /Caja Uno \| BLOQUEAR/i.test(await words(caja)), { ms: 8000 }), (await words(caja)).slice(0, 120));
+check('the new one does, and the caja carries its new name', await onHome(caja) && await says(caja, 'Turno abierto · Caja Uno')
+  && await toCounter(caja) && await until(async () => /Caja Uno \| BLOQUEAR/i.test(await words(caja)), { ms: 8000 }), (await words(caja)).slice(0, 160));
 await until(async () => !(await panel.sheet().count()));
 
 // Switched off in the office, with the counter open.
@@ -862,7 +884,8 @@ check('the keypad', await until(() => says(english, 'Type the PIN to start the s
 await english.page.keyboard.type('13579');
 check('the float', await until(() => says(english, 'How much money does the till start with?'), { ms: 12000 }), await words(english));
 await english.page.getByRole('button', { name: 'Open shift' }).click();
-check('the counter', await until(() => says(english, 'What would you like to do?'), { ms: 20000 }) && await onTiles(english));
+check('its Inicio', await onHome(english) && await says(english, 'Shift open · Caja 2') && await says(english, 'Quick action'), await words(english));
+check('the counter', await toCounter(english) && await says(english, 'What would you like to do?'));
 await until(async () => /6 clients/.test(await words(english)), { ms: 12000 });
 text = await words(english);
 check('its tiles and buttons', ['Collect', 'Payment history', 'Close shift', 'Caja 2 | LOCK', 'COLLECTED THIS SHIFT'].every((word) => text.toLowerCase().includes(word.toLowerCase())), text);

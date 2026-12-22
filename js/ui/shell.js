@@ -52,13 +52,19 @@ const relive = (el, handler) => { if (el) el.__onClick = handler || null; };
 /** Shown at the top of the rail; the phone layout has no room for it. */
 let brandName = { name: 'El Águila', sub: t('Cocina') };
 
-/** Shown at the top of the rail; the phone layout has no room for it. */
+/**
+ * Something of the app's own at the foot of the rail, above the language —
+ * a caja says there who is at the counter and keeps its two buttons, lock
+ * and close the shift (js/caja/main.js). The office has none.
+ */
+let railFoot = null;
 
 /** Called once at boot with the app's tab set. */
-export function configureShell({ mount: host, tabs: tabConfig = [], brand } = {}) {
+export function configureShell({ mount: host, tabs: tabConfig = [], brand, foot = null } = {}) {
   root = host;
   tabs = tabConfig;
   brandName = brand || brandName;
+  railFoot = foot || null;
 
   topbar = h('header.topbar');
   page = h('main.page', { id: 'page' });
@@ -113,6 +119,7 @@ function renderTabs() {
           brandName.name,
           h('span', brandName.sub))),
       tabs.map((config) => tabNodes.get(config.id)),
+      railFoot ? h('div.tabbar__foot', railFoot) : null,
       // The language, at the foot of the rail with the version: both are
       // about this computer, and both are looked for rather than used daily.
       h('div.tabbar__lang', langSwitch({ short: true })),
@@ -139,6 +146,15 @@ function renderTabs() {
     dot.hidden = count <= 0;
     dot.textContent = count > 99 ? '99+' : String(count);
   }
+}
+
+/**
+ * Takes a tab off the bar, or puts it back — for one whose screen can be
+ * switched off while the app is open (a caja's Programador, from the office).
+ */
+export function setTabHidden(id, hidden) {
+  const node = tabNodes.get(id);
+  if (node && node.hidden !== !!hidden) node.hidden = !!hidden;
 }
 
 /** Unread counter on a tab, e.g. `setTabBadge('messages', 3)`. */

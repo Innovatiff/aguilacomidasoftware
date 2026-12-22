@@ -18,6 +18,7 @@ import {
   docData, listData,
 } from '../firebase.js';
 import { dayKey } from '../lib/dates.js';
+import { station } from './station.js';
 
 const conversationsRef = () => collection(db, 'conversations');
 const messagesRef = (clientId) => collection(db, 'conversations', clientId, 'messages');
@@ -79,6 +80,10 @@ export const getConversation = async (clientId) =>
  * hiding messages they had not seen.
  */
 export async function ensureConversation(client) {
+  // The threads are the office's: a caja's account can neither read nor start
+  // one (firestore.rules), and registering somebody there must not wait on a
+  // write that will be refused. The first message creates the thread anyway.
+  if (station.caja) return;
   const ref = doc(db, 'conversations', client.id);
   // Never in the way of opening the chat. Without internet the thread cannot
   // be read, and a write only settles once it is back: what is written then is
@@ -158,6 +163,10 @@ export async function sendMessage(clientId, { text, kind = 'text', meta = null }
  * These do not raise the unread badge: they are context, not a request.
  */
 export async function postSystemMessage(clientId, text, { meta = null, notify = false } = {}) {
+  // Not from a caja: its account does not write to anybody's thread, and a
+  // note that can only be refused is not sent. The receipt reaches the
+  // client's app all the same — that is their record.
+  if (station.caja) return;
   const batch = writeBatch(db);
   batch.set(doc(messagesRef(clientId)), {
     text: String(text).trim(),

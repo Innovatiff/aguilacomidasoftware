@@ -107,9 +107,10 @@ export function renderSchedule() {
       title: t('Programador'),
       subtitle: t('Cambios que se hacen solos en su día'),
       tab: 'programador',
-      // On a caja there is no rail to leave by: the chevron goes back to the
-      // counter, which is the only other place there is.
-      backTo: caja() ? '/rapido' : undefined,
+      // On a caja this screen is often reached from the counter, in the
+      // middle of serving somebody: the chevron goes back there — or to
+      // wherever it was opened from; cold, to the caja's Inicio.
+      backTo: caja() ? '/' : undefined,
       body: body(),
     });
   }
@@ -241,8 +242,7 @@ export function renderSchedule() {
             variant: 'soft', block: true, icon: 'check', onClick: () => close('close'),
           })
           : null,
-        // A client's file is the office's; a caja has no such screen.
-        set.clientId && !caja()
+        set.clientId
           ? button(t('Ver su ficha'), { variant: 'ghost', block: true, icon: 'users', onClick: () => close('client') })
           : null),
     });
