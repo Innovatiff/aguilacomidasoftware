@@ -106,14 +106,36 @@ const onTiles = (app) => until(async () => (await app.page.locator('.pos--flow')
  * break comes straight back to it.
  */
 async function atCounter(app) {
-  const where = await until(async () => {
-    if (await app.page.locator('.pos.caja').count()) return '';
-    if ((await app.page.locator('.pos--home .postile').count()) > 0) return 'counter';
-    return (await app.page.locator('#caja-quick').count()) > 0 ? 'home' : '';
-  }, { ms: 20000 });
+  // One look, and by the address as much as by what is drawn. Three questions asked one after another
+  // could be answered either side of a change of screen: «no keypad», and then a counter that was the
+  // one of the shift before, a moment from being left for Inicio.
+  const where = await until(() => app.page.evaluate(() => {
+    if (document.querySelector('.pos.caja')) return '';
+    const at = (location.hash.slice(1) || '/').split('?')[0];
+    if (at === '/rapido') return document.querySelector('.pos--home .postile') ? 'counter' : '';
+    return document.getElementById('caja-quick') ? 'home' : '';
+  }), { ms: 20000 });
   if (where === 'home') await app.page.locator('#caja-quick').click();
   return (await until(() => says(app, '¿Qué vas a hacer?'), { ms: 20000 })) && onTiles(app);
 }
+
+/**
+ * Looks at what the keypad uncovers, in the instant it leaves the page — not a moment later, when
+ * whatever was going to be drawn has been. Read afterwards with `uncovered`.
+ */
+const watchKeypadLeave = (app) => app.page.evaluate(() => {
+  window.__uncovered = null;
+  new MutationObserver((_changes, watcher) => {
+    if (document.querySelector('.pos.caja')) return;
+    watcher.disconnect();
+    window.__uncovered = {
+      address: location.hash,
+      inicio: !!document.getElementById('caja-quick'),
+      counter: !!document.querySelector('.pos--home'),
+    };
+  }).observe(document.body, { childList: true });
+});
+const uncovered = (app) => app.page.evaluate(() => window.__uncovered);
 
 /** Cobrar: who and how much, in cash. Returns the done screen's words. */
 async function charge(app, name, amount) {
@@ -536,9 +558,13 @@ await until(async () => !(await panel.sheet().count()));
 await typePin(pc1, PEOPLE.maria.pin);
 check('Caja 1: her old number does not open it any more',
   await until(() => says(pc1, 'Ese no es el PIN de esta caja')) && (await pc1.page.locator('.pos.caja--pin').count()) === 1, await words(pc1));
+// Under the keypad is the counter the shift before was closed from.
+await watchKeypadLeave(pc1);
 await typePin(pc1, '975310');
 check('her new one does, and starts a new shift under her name',
   await atCounter(pc1) && (await onTheBar(pc1)) === 'María Pérez | Caja 1 · Bloquear', await words(pc1));
+same('on Inicio, which is what the keypad uncovered: the counter of the shift before is not shown again, not for an instant',
+  await uncovered(pc1), { address: '#/', inicio: true, counter: false });
 
 // Ana stops working the cajas; she is still one of the kitchen's users.
 await personRow('Ana Gómez').click();

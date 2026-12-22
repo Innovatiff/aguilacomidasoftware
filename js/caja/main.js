@@ -744,8 +744,23 @@ function begin(float) {
  * A PIN typed to start working lands on Inicio — the shift, and the way to
  * the counter. Coming back from a break, or from a reload nobody asked a PIN
  * for (`keep`), is coming back to the screen that was there.
+ *
+ * Inicio is drawn *before* the keypad is lifted, in this same step. Asked for
+ * the usual way (`go`), it is drawn when the browser says the address has
+ * changed — one turn later, with the keypad already gone: for that instant
+ * the screen the shift before was closed from was on show again, and in use,
+ * under the name of whoever had just typed the PIN. And it is shown from its
+ * top, not from wherever the last person had scrolled it to.
  */
 function enterPos({ keep = false } = {}) {
+  if (posOn && !keep) {
+    if (path() !== '/') {
+      history.replaceState(null, '', '#/');
+      drawAgain();
+    }
+    const page = document.getElementById('page');
+    if (page) page.scrollTop = 0;
+  }
   show(null);
   phase = 'pos';
   guard();
@@ -753,7 +768,6 @@ function enterPos({ keep = false } = {}) {
   lastActive = Date.now();
   setUnlocked(shift?.id || '', cashier);
   if (!posOn) mountPos(keep);
-  else if (!keep && path() !== '/') go('/', { replace: true });
 }
 
 /**

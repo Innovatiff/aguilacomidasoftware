@@ -246,7 +246,8 @@ section('Inicio: the shift, and nothing of the business');
 text = await pageText(caja);
 check('the shift is said to be open, on this caja', /TURNO ABIERTO · CAJA 1/i.test(text), text.slice(0, 200));
 check('what it has taken, in cash and otherwise, and since when',
-  /\$0\.00 \| Cobrado en este turno \| \$0\.00 \| En efectivo \| \$0\.00 \| Otras formas de pago \| \d+ min \| Abierto desde las /i.test(text), text.slice(0, 300));
+  // «desde las 11:40», and «desde la 1:05»: one o'clock is "la una" (js/lib/i18n.js).
+  /\$0\.00 \| Cobrado en este turno \| \$0\.00 \| En efectivo \| \$0\.00 \| Otras formas de pago \| \d+ min \| Abierto desde las? \d/i.test(text), text.slice(0, 300));
 check('its four figures: payments, people, the drawer, everything else',
   /PAGOS \| 0 \| Sin pagos todavía \| CLIENTES QUE PAGARON \| 0 \| Personas, no pagos \| EFECTIVO QUE DEBE HABER \| \$0\.00 \| El efectivo cobrado en este turno \| OTROS MOVIMIENTOS \| 0/i.test(text), text);
 check('the reminder the Programador has for today', /Recordatorio: Carla Díaz \| Preguntarle por su hermano \| Ver/.test(text), text);
@@ -289,7 +290,7 @@ await caja.page.locator('#quick-home').click();
 check('«Inicio» goes back to the caja\'s Inicio', await onHome(caja) && (await caja.page.locator('.pos--home').count()) === 0, await words(caja));
 check('which has counted it: the total, in cash, one payment, one person',
   await until(async () => /\$140\.00 \| Cobrado en este turno \| \$140\.00 \| En efectivo \| \$0\.00 \| Otras formas de pago/i.test(await pageText(caja))
-    && /PAGOS \| 1 \| El último, a las [^|]+ \| CLIENTES QUE PAGARON \| 1 \|/i.test(await pageText(caja))
+    && /PAGOS \| 1 \| El último, a las? [^|]+ \| CLIENTES QUE PAGARON \| 1 \|/i.test(await pageText(caja))
     && /EFECTIVO QUE DEBE HABER \| \$140\.00/i.test(await pageText(caja)), { ms: 10000 }), await pageText(caja));
 text = await pageText(caja);
 check('the payment is on the list, with how it was paid and its folio', /PAGOS DE ESTE TURNO \| Ana López \| [^|]+ · Efectivo · R-[^|]+ \| \$140\.00/i.test(text), text);
@@ -658,6 +659,19 @@ check('a reload with the caja open comes back to the same screen, with no PIN as
   await until(async () => (await hashOf(caja)) === '#/farms/fA' && await pageSays(caja, 'Servicio del rancho') && (await caja.page.locator('.pos.caja').count()) === 0, { ms: 20000 }),
   `${await hashOf(caja)} · ${await words(caja)}`);
 
+// Inicio, left scrolled down: within a shift, going back to it finds it where it was left.
+const scrollOf = (app) => app.page.evaluate(() => document.getElementById('page').scrollTop);
+await goTo(caja, '#/');
+await onHome(caja);
+const scrolledTo = await caja.page.evaluate(() => { const page = document.getElementById('page'); page.scrollTop = 400; return page.scrollTop; });
+await goTo(caja, '#/farms/fA');
+await until(() => pageSays(caja, 'Servicio del rancho'), { ms: 8000 });
+await goTo(caja, '#/');
+await onHome(caja);
+same('Inicio, left scrolled down and come back to in the same shift, is where it was left', [scrolledTo > 0, await scrollOf(caja)], [true, scrolledTo]);
+await goTo(caja, '#/farms/fA');
+await until(() => pageSays(caja, 'Servicio del rancho'), { ms: 8000 });
+
 /* ================================================================================== */
 section('Closing the shift: the corte tells everything the five screens did');
 
@@ -687,8 +701,26 @@ await sleep(450);
 await flowOf(caja).locator('.pos__next .posbtn').click();
 check('and the caja is back at its keypad', await onKeypad(caja) && await says(caja, 'Escribe el PIN para empezar el turno'), await words(caja));
 
+// The screen under the keypad is the one the shift before was closed from: a rancho's. What the keypad
+// uncovers is looked at in the instant it leaves the page, not a moment later.
+await caja.page.evaluate(() => {
+  window.__uncovered = null;
+  new MutationObserver((_changes, watcher) => {
+    if (document.querySelector('.pos.caja')) return;
+    watcher.disconnect();
+    window.__uncovered = {
+      address: location.hash,
+      inicio: !!document.getElementById('caja-quick'),
+      title: document.querySelector('.topbar__title span')?.textContent || '',
+      scrolled: document.getElementById('page').scrollTop,
+    };
+  }).observe(document.body, { childList: true });
+});
 await typePin(caja, PIN);
 check('the next PIN opens a new shift, on Inicio — whatever screen was under the keypad', await onHome(caja), await hashOf(caja));
+same('and Inicio is what the keypad uncovers, drawn already: the screen of the shift before is not shown again, not for an instant',
+  await caja.page.evaluate(() => { const { scrolled: _scrolled, ...seen } = window.__uncovered || {}; return seen; }), { address: '#/', inicio: true, title: 'Inicio' });
+same('…from its top, not from where the shift before had left it scrolled to', await caja.page.evaluate(() => window.__uncovered?.scrolled), 0);
 check('which starts from nothing', await until(async () => /\$0\.00 \| Cobrado en este turno/i.test(await pageText(caja)) && /PAGOS \| 0 \|/i.test(await pageText(caja)), { ms: 10000 }), await pageText(caja));
 const statuses = () => readAll('cajaShifts').then((all) => Object.values(all).map((one) => one.status).sort());
 same('two shifts now, one open', await until(async () => ((await statuses()).length === 2 ? statuses() : null), { ms: 10000 }), ['closed', 'open']);

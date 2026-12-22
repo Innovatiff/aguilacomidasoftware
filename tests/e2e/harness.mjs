@@ -62,6 +62,8 @@ export const PROJECT = 'demo-aguila';
 export const FIRESTORE = { host: '127.0.0.1', port: 8791 };
 export const AUTH = { host: '127.0.0.1', port: 9098 };
 const SDK_VERSION = fromRules('firebase/package.json').version;
+/** A transparent GIF of one pixel: what the SDK's network check is answered with. */
+const ONE_PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 
 /* --- The database --------------------------------------------------------------- */
 
@@ -282,6 +284,14 @@ export async function open(site, {
     if (url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname.endsWith('.localhost')) {
       if (offlineHosts.includes(`${url.hostname}:${url.port}`)) return route.abort('internetdisconnected');
       return route.continue();
+    }
+    // The Firestore SDK's own question, not the app's: every time a connection of its fails, it loads a
+    // one-pixel image of Google's to tell «there is no network» from «the server is not answering». With
+    // no signal that is every few seconds, and refused above with everything else. But one of them can
+    // land in the instant the signal comes back — and was then written down as an address the app had
+    // asked for, once in many runs (tests/e2e/worker.e2e.mjs). Answered as the internet would answer it.
+    if (url.hostname === 'www.google.com' && url.pathname === '/images/cleardot.gif') {
+      return route.fulfill({ status: 200, contentType: 'image/gif', body: ONE_PIXEL });
     }
     if (url.hostname === 'www.gstatic.com' && url.pathname.startsWith('/firebasejs/')) {
       const name = path.basename(url.pathname);

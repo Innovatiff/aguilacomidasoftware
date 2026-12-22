@@ -375,11 +375,14 @@ await seed({ [`deliveryDays/${WED}_l1`]: REAL });
 await stale.later(86400000);
 await stale.page.reload();
 check('it opens on Wednesday from what it remembers', await until(() => stale.says('Inicio'), { ms: 30000 }), await stale.text());
+// Asked once the store says it has read them. The screen says «Inicio» some fifty milliseconds before
+// what the computer remembers has been read off its disk, and a question put in between was answered
+// «nobody» — once in many runs.
 same('and remembers the people of yesterday: not the one who signed up since',
-  await stale.page.evaluate(async () => {
+  await until(() => stale.page.evaluate(async () => {
     const { store } = await import('./js/data/store.js');
-    return [store.day, store.clients.length, store.clients.some((one) => one.name === 'Hugo Lara')];
-  }), [WED, 6, false]);
+    return store.loaded.clients ? [store.day, store.clients.length, store.clients.some((one) => one.name === 'Hugo Lara')] : null;
+  }), { ms: 20000 }), [WED, 6, false]);
 // Long enough for a count to have been made and left waiting for the internet, were one going to be.
 await sleep(9000);
 

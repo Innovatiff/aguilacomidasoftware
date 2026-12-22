@@ -2859,6 +2859,52 @@ la cuenta de una caja ya podía leer y escribir.
   el panel de la oficina con los mismos datos. `caja.e2e.mjs` y
   `tres-cajas.e2e.mjs` llegan al mostrador por el botón de Inicio.
 
+### Versión 99: al empezar un turno, el Inicio ya está ahí
+
+Dos detalles de la caja y cuatro pruebas corregidas. En la oficina, nada.
+
+**El instante entre el teclado y el Inicio.** Desde la versión 98, el PIN que
+empieza un turno lleva al Inicio de la caja. Pero el teclado se quitaba
+primero y el Inicio se dibujaba un instante después —cuando el navegador
+avisaba de que la dirección había cambiado—: en ese instante quedaba a la
+vista, y en uso, la pantalla desde la que se cerró el turno anterior (el
+mostrador, un rancho…), ya con el nombre de quien acababa de escribir su PIN.
+En una computadora rápida no llega a verse; en una ocupada, sí. Ahora el
+Inicio se dibuja **antes** de levantar el teclado, en el mismo paso
+(`enterPos`, en `js/caja/main.js`), y se muestra desde arriba, no desde donde
+la persona anterior lo dejó desplazado. Volver de un descanso sigue igual: la
+pantalla que estaba, donde estaba.
+
+**Las pruebas.** Salió porque `tests/e2e/tres-cajas.e2e.mjs` falló una vez
+entre muchas: miraba la pantalla justo en ese instante y tomaba el mostrador
+del turno anterior por el nuevo. Ahora mira de una sola vez, y por la
+dirección tanto como por lo dibujado; y ella y `menus.e2e.mjs` comprueban qué
+hay en pantalla en el instante exacto en que se va el teclado (son ahora 140 y
+177 comprobaciones). Aparte, `menus.e2e.mjs` fallaba dos comprobaciones entre
+la 1:00 y la 1:59, de día y de noche: el Inicio dice «Abierto desde las 11:40
+a.m.» y, a la una, «desde **la** 1:05 p.m.» —eso lo hace la app desde hace
+mucho (`js/lib/i18n.js`)—, y la prueba sólo daba por buena la primera forma.
+
+Y `tests/e2e/worker.e2e.mjs` falló una vez por algo que no es de la app: la
+biblioteca de Firebase, cada vez que se le cae una conexión, le pide a Google
+una imagen de un pixel (`www.google.com/images/cleardot.gif`) para saber si
+hay red —sin señal, cada pocos segundos—. El arnés de las pruebas las
+rechazaba, sin anotarlas, mientras no había señal; pero una que caía en el
+instante en que la señal volvía quedaba anotada como «una dirección que pidió
+la app», y la prueba, que no admite ninguna fuera de los mapas, fallaba. Ahora
+el arnés la reconoce y la contesta como lo haría internet
+(`tests/e2e/harness.mjs`); cualquier otra dirección sigue contando.
+
+Y `tests/e2e/descanso.e2e.mjs`, también una vez: una computadora que arranca
+sin internet muestra «Inicio» unos 50 milisegundos antes de terminar de leer
+de su disco a los clientes que recuerda (medido: a los ~250 y a los ~300 ms
+de abrir), y la prueba preguntaba cuántos tenía en cuanto veía la palabra.
+Ahora espera a que la app diga que ya los leyó.
+
+Las cuatro salieron de correr la tanda completa una y otra vez; ninguna era un
+fallo de la app, y la única que señalaba algo de verdad —el instante del
+teclado— quedó arreglada en la app y no sólo en la prueba.
+
 ---
 
 ## Cómo está organizado
