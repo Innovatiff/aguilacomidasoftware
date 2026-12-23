@@ -2940,6 +2940,7 @@ export const EN = {
   "Apagado en esta caja: este cambio lo hace la oficina.": "Switched off on this till: the office makes this change.",
   "Pago adelantado corregido": "Advance payment put right",
   "Cada caja tiene cinco menús —Inicio, Libreta, Ranchos, Clientes y Programador— y su Inicio es el turno de esa caja, con el botón de Acción rápida. La oficina sigue igual": "Each till has five menus —Home, Logbook, Farms, Clients and Scheduler— and its Home is that till’s own shift, with the Quick actions button. The office is as it was",
+  "Todas las etiquetas de Empaque —la de cada persona, la de la bolsa y la especial— avisan que no habrá servicio el 25 de diciembre ni el 1 de enero. El aviso se quita solo al pasar esos días": "Every packing sticker —each person's, the bag's and the hand-packed bag's— says there will be no service on December 25 or January 1. The notice comes off by itself once those days have passed",
 };
 
 /** Sentences the panel wrote to the database earlier, with their variable parts. */

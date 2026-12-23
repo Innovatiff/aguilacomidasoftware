@@ -808,6 +808,33 @@ pie el día, la libreta y el número de la persona —y, para quien lleva dos,
 *1/2* y *2/2*—. A la izquierda un **QR de 32 mm** que lleva a la página donde
 esa persona instala su propia app, con su correo ya escrito.
 
+**El aviso de un día sin servicio.** Cuando la cocina va a cerrar un día, todas
+las etiquetas lo dicen desde tres semanas antes, en un recuadro: **NO HABRÁ
+SERVICIO · 25 DE DICIEMBRE Y 1 DE ENERO**. Es lo único de la cocina que llega
+todos los días a cada persona. Sale en las tres clases de etiqueta, donde cada
+una tiene blanco, para que lo demás quede como estaba:
+
+| Etiqueta | Dónde va el aviso | Qué cambia en lo demás |
+|---|---|---|
+| De cada persona | En su columna, entre su nota y el pie | Nada: cada renglón queda donde estaba y del tamaño que tenía |
+| De la bolsa | Junto a EL ÁGUILA, a su derecha | La farma y la casa bajan una décima donde estaban a su tamaño más grande; las largas, nada |
+| Especial | En un renglón a todo lo ancho, bajo los nombres | La farma, las casas y los nombres bajan juntos, sólo lo que haga falta; todos los nombres siguen completos |
+
+- **Nunca se corta.** Todos los demás renglones de una etiqueta terminan en
+  «…» cuando no caben; el aviso no: se mide en la computadora y se ajusta
+  hasta que cabe entero, dentro del margen.
+- **Se quita solo.** Dice los días que faltan contando desde el día que se
+  empaca: hasta el 24 de diciembre, los dos; del 25 al 31, sólo «NO HABRÁ
+  SERVICIO EL 1 DE ENERO»; desde el 1 de enero, nada, y la etiqueta vuelve a
+  ser exactamente la de antes.
+- **Siempre en español**, aunque la computadora de la cocina esté en inglés: no
+  es para quien empaca, es para quien abre el recipiente.
+- **Es sólo el aviso.** Las libretas, las listas de empaque, las rutas y lo que
+  se cobra en el periodo no saben nada de esos días: ahí siguen siendo días
+  normales.
+- **Los días están en un solo lugar:** `CLOSED_DAYS`, en
+  `js/lib/closed-days.js`. Otro día sin servicio es otro renglón ahí.
+
 **Lo que empacar guarda, y dónde.** Empacar no cambia clientes, farmas,
 pagos ni la configuración. Lo único que escribe en Firestore es el registro
 del día de cada libreta (`packRuns`): quién la empezó, cuándo, cuántos van y
@@ -2107,7 +2134,9 @@ pantalla de entrada y en la cocina.
   aunque cierres el navegador.
 - **Lo impreso sale en el idioma de la pantalla**: el reporte, las listas, los
   recibos (tickets) y las etiquetas. Si la computadora está en inglés, todo
-  sale en inglés; si está en español, todo en español.
+  sale en inglés; si está en español, todo en español. La única excepción es
+  el aviso de un día sin servicio de las etiquetas, que siempre sale en
+  español: es para el cliente.
 - **Lo que se guarda o se le manda al cliente sigue en español**: los mensajes
   automáticos que le llegan al cliente, las líneas de Movimientos, lo que hizo
   el Programador. Las otras computadoras y la app de los clientes leen lo
@@ -2905,6 +2934,46 @@ Las cuatro salieron de correr la tanda completa una y otra vez; ninguna era un
 fallo de la app, y la única que señalaba algo de verdad —el instante del
 teclado— quedó arreglada en la app y no sólo en la prueba.
 
+### Versión 100: las etiquetas avisan que no habrá servicio el 25 de diciembre ni el 1 de enero
+
+El 25 de diciembre y el 1 de enero la cocina no manda comida, y hay que decirlo
+donde lo lea todo el mundo: en la etiqueta. Desde esta versión **cada etiqueta
+que imprime Empaque** —la de cada persona, la de cada bolsa y la especial—
+lleva un recuadro que dice **NO HABRÁ SERVICIO · 25 DE DICIEMBRE Y 1 DE
+ENERO**, en español, entero y sin cortar. Cómo se imprime, cuándo y con qué
+botones no cambió en nada: es la misma etiqueta con el aviso encima. Los
+detalles están en [Las etiquetas que salen solas](#las-etiquetas-que-salen-solas).
+
+- En la etiqueta de **cada persona** va en el blanco que siempre hay entre su
+  nota y el pie: el nombre, la farma, las preferencias, la nota, el QR y el pie
+  quedan donde estaban y del tamaño que tenían (medido, renglón por renglón).
+- En la de **la bolsa** va junto a EL ÁGUILA. Una franja a todo lo ancho le
+  quitaba a la farma casi una quinta parte de su tamaño; ahí, una décima, y
+  sólo a los nombres cortos, que estaban a su tamaño más grande.
+- En la **especial** va bajo los nombres, a todo lo ancho, y la farma, las
+  casas y los nombres bajan juntos sólo lo que haga falta para que quepa. Si
+  son tantos nombres que no caben sobre el recuadro, el aviso deja el recuadro
+  por una raya —y sigue entero— antes que cortar un nombre.
+- **Se quita solo**: del 25 al 31 de diciembre dice sólo el 1 de enero, y desde
+  el 1 de enero las etiquetas vuelven a ser, letra por letra, las de antes
+  (comprobado contra la versión anterior).
+- Es **sólo el aviso**. Para la app esos dos días siguen siendo días normales:
+  las libretas y las listas de empaque muestran a la gente de siempre, y lo que
+  se cobra en el periodo no cambia.
+
+- **El aviso nunca le cuesta a nadie su etiqueta.** Si algo del aviso fallara
+  al acomodarlo, la etiqueta sale de todos modos, sin él y como es en un día
+  cualquiera.
+
+Hay una prueba nueva, `tests/e2e/etiquetas.e2e.mjs` (105 comprobaciones): manda
+las etiquetas a la impresora como lo hace la pantalla de empacar y las mide en
+ese instante —el aviso entero, dentro del margen, sin tapar nada; nada movido
+en la de cada persona; todos los nombres completos en la especial; una
+etiqueta, una página de 100 × 50 mm; ninguna alergia impresa—, día por día
+hasta que el aviso desaparece, y rompiéndole a propósito la medida al aviso
+para ver que las etiquetas salen igual. Y `tests/unit/closed-days.test.mjs`
+para las fechas.
+
 ---
 
 ## Cómo está organizado
@@ -2943,6 +3012,8 @@ js/
     board.js          el tablero de hoy: medias, completas y lo que no
                       pueden comer, contado cliente por cliente
     qr.js             códigos QR, escritos aquí: sin paquetes y sin internet
+    closed-days.js    los días que la cocina no sirve, y lo que cada etiqueta
+                      dice de ellos mientras faltan
   data/               una capa por colección de Firestore
     session.js  staff.js  pricing.js  farms.js  clients.js
     deliveries.js  invoices.js  receipts.js  chat.js
@@ -2957,7 +3028,8 @@ js/
     print.js          recibos, reportes y etiquetas, por el diálogo del navegador
     label.js          las etiquetas de 100 × 50 mm: la de cada comida de
                       cada persona, la de cada bolsa —farma y ubicación— y
-                      la especial, con la gente escogida
+                      la especial, con la gente escogida; y en todas, el
+                      aviso de un día sin servicio
     special-label.js  Etiqueta especial: tocar a quién lleva una bolsa
     day-board.js      el tablero de hoy, en la computadora de la cocina
     sortable.js       ordenar una lista arrastrando, o con el teclado
@@ -3380,6 +3452,7 @@ haga el trabajo del mostrador y nada más. Ver `tests/rules/README.md`.
 
 ```sh
 node --test tests/unit/*.test.mjs        # la aritmética de las rutas, el camino aprendido, el proveedor de mapas, el PIN, la lista del service worker, la descripción del mapa que gira, las cajas y la cuenta de un turno, lo que sigue en la semana y las casas de una libreta
+tests/e2e/run.sh etiquetas.e2e.mjs       # las etiquetas de la cocina, medidas como salen: el aviso de un día sin servicio, entero y en su lugar
 tests/e2e/run.sh caja.e2e.mjs            # las cajas, de punta a punta: la oficina las registra, una computadora se activa, PIN, cobrar, historial, bloqueo, corte
 tests/e2e/run.sh tres-cajas.e2e.mjs      # tres cajas en tres computadoras, y cada persona con su PIN de seis dígitos
 tests/e2e/run.sh menus.e2e.mjs           # los cinco menús de una caja: Inicio, Libreta, Ranchos, Clientes y Programador, lo que no tienen de la oficina, y la oficina igual que antes

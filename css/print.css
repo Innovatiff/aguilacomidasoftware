@@ -690,3 +690,72 @@
   margin-top: 1.2mm;
 }
 .lbl--special .place__foot b { font-size: 3mm; font-weight: 800; letter-spacing: 0.02em; }
+
+/* --- A notice on every sticker -------------------------------------------------
+   The kitchen is closed on a day soon (js/lib/closed-days.js), and until that
+   day has passed every sticker says so, in a box of its own.
+
+   Unlike every other line on a sticker these are never cut: no `overflow`, no
+   ellipsis. Each is set as large as it fits whole by fitNotice() in
+   js/ui/label.js, by measuring, and the box is always inside the paper.
+
+   It goes where each sticker has white for it, so that what the sticker is
+   for stays the size it was:
+
+   - a person's: in the column, between their note and the day along the
+     bottom. Nothing else on the sticker moves.
+   - a bag's: beside El Águila, to its right. The farm and the house under
+     it give up a twentieth of their size where they were at their largest.
+   - a bag packed by hand: there is no white. One line across the sticker,
+     under the names, and the farm, the houses and the names come down a size
+     together (fitSpecial).
+
+   The frame is 0.6mm: two pixels to the browser, four dots to the printer.
+   At 0.5 it would be one and two, which is a hairline. */
+
+.lbl__notice {
+  flex: none;
+  border: 0.6mm solid #000;
+  padding: 0.5mm 1.2mm 0.6mm;
+  text-align: center;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #000;
+}
+.ntc__head, .ntc__days, .ntc__line { white-space: nowrap; }
+.ntc__head { font-size: 4.4mm; }
+.ntc__days { font-size: 3.4mm; }
+.ntc__line { font-size: 3.3mm; }
+/* Still too long at its smallest for one line: two, rather than a word less. */
+.ntc--wrap { white-space: normal; overflow-wrap: anywhere; }
+
+/* A person's: with the day and the route, at the bottom of the column. */
+.lbl__col > .lbl__notice { margin-top: auto; }
+.lbl__col > .lbl__notice + .lbl__foot { margin-top: 1mm; }
+
+/* A bag's: El Águila and the notice share the first line of the sticker. The
+   box is as wide as what it says, and no wider than what El Águila leaves. */
+.place__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3mm;
+  margin-bottom: 1.2mm;
+}
+.place__top > .place__brand { flex: none; margin-bottom: 0; }
+.place__top > .lbl__notice { flex: 0 1 auto; min-width: 0; }
+
+/* A bag packed by hand: across it, under the names. */
+.lbl--special > .lbl__notice { margin-top: 1mm; }
+/* …and when the names would not all fit over that: a rule and the line. */
+.lbl--special > .lbl__notice--tight {
+  margin-top: 0.6mm;
+  padding: 0.4mm 0 0;
+  border-width: 0.3mm 0 0;
+}
+
+/* With a notice on it a sticker is measured against its height as well, and a
+   line that could be squeezed instead of running over the bottom would hide
+   what there is to measure. */
+.lbl--noticed .lbl__col > *,
+.lbl--noticed .place__body > * { flex: none; }
